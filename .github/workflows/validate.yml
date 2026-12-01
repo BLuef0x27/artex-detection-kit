@@ -80,6 +80,42 @@ jobs:
           sys.exit(1 if failed else 0)
           PY
 
+  dashboards:
+    name: Dashboards parse and match detection thresholds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Parse dashboards and check thresholds
+        run: |
+          python3 -I - <<'PY'
+          import json, re, sys
+          import xml.etree.ElementTree as ET
+
+          wb = json.load(open("dashboards/sentinel/artex-detection-workbook.json"))
+          assert wb["version"] == "Notebook/1.0", "workbook version"
+          xml_root = ET.parse("dashboards/splunk/artex_detection_overview.xml").getroot()
+          assert xml_root.tag == "form", "splunk root element"
+          print(f"ok   workbook items={len(wb['items'])}, splunk panels={len(xml_root.findall('.//panel'))}")
+
+          rule = open("detections/siem-edr/splunk-cloud-identity-velocity.spl").read()
+          splunk = open("dashboards/splunk/artex_detection_overview.xml").read()
+          kql = json.dumps(wb)
+          failed = False
+          for name, pattern in [("requests", r"requests > (\d+)"), ("identities", r"(?:distinct_)?identities > (\d+)")]:
+              want = set(re.findall(pattern, rule))
+              got = set(re.findall(pattern, splunk))
+              if not want or got != want:
+                  failed = True
+                  print(f"FAIL splunk dashboard {name} threshold {got} != rule {want}")
+          for label, pattern, want in [("Requests", r"Requests > (\d+)", "50"), ("Identities", r"Identities > (\d+)", "10"), ("UserAgents", r"UserAgents > (\d+)", "3")]:
+              got = set(re.findall(pattern, kql))
+              if got != {want}:
+                  failed = True
+                  print(f"FAIL workbook {label} threshold {got} != {{{want}}}")
+          sys.exit(1 if failed else 0)
+          PY
+
   honeypot:
     name: Honeypot tests and container smoke test
     runs-on: ubuntu-latest

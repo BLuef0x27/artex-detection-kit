@@ -1,0 +1,351 @@
+{
+  "version": "Notebook/1.0",
+  "items": [
+    {
+      "type": 1,
+      "content": {
+        "json": "## ARTEX Detection Kit\nCloud identity velocity, AWS canary triggers, web-to-shell process chains and honeypot activity from [artex-detection-kit](https://github.com/BLuef0x27/artex-detection-kit). **Any canary or honeypot `critical` hit is an incident**: nothing legitimate touches the decoys.\n\nRequires: `AWSCloudTrail` (AWS connector), `DeviceProcessEvents` (Defender XDR connector), and the honeypot table described in `dashboards/README.md`."
+      },
+      "name": "intro"
+    },
+    {
+      "type": 9,
+      "name": "parameters",
+      "content": {
+        "version": "KqlParameterItem/1.0",
+        "style": "pills",
+        "parameters": [
+          {
+            "id": "b1d0c7a2-6f4e-4c1a-9b8e-3a2f1e0d9c01",
+            "version": "KqlParameterItem/1.0",
+            "name": "TimeRange",
+            "label": "Time range",
+            "type": 4,
+            "isRequired": true,
+            "value": {
+              "durationMs": 86400000
+            },
+            "typeSettings": {
+              "selectableValues": [
+                {
+                  "durationMs": 3600000
+                },
+                {
+                  "durationMs": 14400000
+                },
+                {
+                  "durationMs": 86400000
+                },
+                {
+                  "durationMs": 259200000
+                },
+                {
+                  "durationMs": 604800000
+                },
+                {
+                  "durationMs": 2592000000
+                }
+              ],
+              "allowCustom": true
+            }
+          },
+          {
+            "id": "b1d0c7a2-6f4e-4c1a-9b8e-3a2f1e0d9c02",
+            "version": "KqlParameterItem/1.0",
+            "name": "DecoyUser",
+            "label": "Decoy IAM user",
+            "type": 1,
+            "value": "svc-backup-prod-legacy"
+          },
+          {
+            "id": "b1d0c7a2-6f4e-4c1a-9b8e-3a2f1e0d9c03",
+            "version": "KqlParameterItem/1.0",
+            "name": "DecoySecret",
+            "label": "Decoy secret",
+            "type": 1,
+            "value": "prod/payment-gateway/api-key"
+          },
+          {
+            "id": "b1d0c7a2-6f4e-4c1a-9b8e-3a2f1e0d9c04",
+            "version": "KqlParameterItem/1.0",
+            "name": "HoneypotTable",
+            "label": "Honeypot table",
+            "type": 1,
+            "value": "ArtexHoneypot_CL"
+          }
+        ]
+      }
+    },
+    {
+      "type": 3,
+      "content": {
+        "version": "KqlItem/1.0",
+        "query": "let WebServerParents = dynamic([\"w3wp.exe\",\"httpd.exe\",\"httpd\",\"apache2\",\"nginx\",\"nginx.exe\",\"tomcat\",\"tomcat.exe\",\"tomcat9.exe\",\"tomcat10.exe\",\"node\",\"node.exe\",\"php-cgi\",\"php-cgi.exe\",\"php-fpm\",\"java\",\"java.exe\"]);\nlet ShellsAndRecon = dynamic([\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\",\"pwsh\",\"bash\",\"sh\",\"dash\",\"zsh\",\"nmap\",\"nmap.exe\",\"sqlmap\",\"sqlmap.py\",\"ffuf\",\"ffuf.exe\",\"nuclei\",\"nuclei.exe\",\"curl\",\"curl.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\",\"netcat\"]);\nlet Velocity = toscalar(AWSCloudTrail\n| where EventName in (\"FilterLogEvents\", \"ConsoleLogin\", \"InitiateAuth\", \"GetSecretValue\")\n| where SourceIpAddress !endswith \".amazonaws.com\"\n| extend Identity = coalesce(UserIdentityUserName, tostring(parse_json(RequestParameters).userName), tostring(parse_json(RequestParameters).username), UserIdentityArn, UserIdentityPrincipalid, \"unknown\")\n| summarize Requests = count(), Identities = dcount(Identity), UserAgents = dcount(UserAgent), Events = make_set(EventName, 10) by SourceIpAddress, Window = bin(TimeGenerated, 5m)\n| where Requests > 50 or Identities > 10 or UserAgents > 3 | summarize dcount(SourceIpAddress));\nlet Canary = toscalar(AWSCloudTrail\n| where UserIdentityUserName == \"{DecoyUser}\"\n    or RequestParameters has \"{DecoySecret}\"\n| extend Decoy = iff(UserIdentityUserName == \"{DecoyUser}\", \"decoy IAM user\", \"decoy secret\") | count);\nlet Process = toscalar(DeviceProcessEvents\n| extend WebToShell = tolower(InitiatingProcessFileName) in~ (WebServerParents) and tolower(FileName) in~ (ShellsAndRecon)\n| extend MarkerHit = ProcessCommandLine has_any (\"artex\",\"artx\",\"webhook.site\") or InitiatingProcessCommandLine has_any (\"artex\",\"artx\",\"webhook.site\")\n| where WebToShell or MarkerHit\n| extend DetectionReason = case(WebToShell and MarkerHit, \"web child + ARTEX marker\", WebToShell, \"web server spawned shell/recon\", \"ARTEX marker in command line\") | count);\nlet HpCritical = toscalar(union isfuzzy=true {HoneypotTable}, (datatable(TimeGenerated: datetime, SrcIp: string, Method: string, Path: string, Status: int, UserAgent: string, Route: string, Tags: dynamic, Severity: string)[]) | where Severity == \"critical\" | count);\ndatatable(Metric: string, Value: long, Order: int) [\n  \"Velocity: flagged source IPs\", 0, 1,\n  \"AWS canary triggers\", 0, 2,\n  \"Web-to-shell process hits\", 0, 3,\n  \"Honeypot critical events\", 0, 4\n]\n| extend Value = case(Order == 1, Velocity, Order == 2, Canary, Order == 3, Process, HpCritical)\n| order by Order asc",
+        "size": 0,
+        "title": "Headline",
+        "timeContextFromParameter": "TimeRange",
+        "queryType": 0,
+        "resourceType": "microsoft.operationalinsights/workspaces",
+        "visualization": "tiles",
+        "tileSettings": {
+          "titleContent": {
+            "columnMatch": "Metric",
+            "formatter": 1
+          },
+          "leftContent": {
+            "columnMatch": "Value",
+            "formatter": 12,
+            "formatOptions": {
+              "palette": "greenRed"
+            },
+            "numberFormat": {
+              "unit": 17,
+              "options": {
+                "style": "decimal",
+                "maximumFractionDigits": 0
+              }
+            }
+          },
+          "showBorder": true
+        }
+      },
+      "name": "tiles"
+    },
+    {
+      "type": 12,
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "title": "Cloud identity velocity (CloudTrail)",
+        "items": [
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "AWSCloudTrail\n| where EventName in (\"FilterLogEvents\", \"ConsoleLogin\", \"InitiateAuth\", \"GetSecretValue\")\n| where SourceIpAddress !endswith \".amazonaws.com\"\n| extend Identity = coalesce(UserIdentityUserName, tostring(parse_json(RequestParameters).userName), tostring(parse_json(RequestParameters).username), UserIdentityArn, UserIdentityPrincipalid, \"unknown\")\n| summarize Requests = count(), Identities = dcount(Identity), UserAgents = dcount(UserAgent), Events = make_set(EventName, 10) by SourceIpAddress, Window = bin(TimeGenerated, 5m)\n| where Requests > 50 or Identities > 10 or UserAgents > 3\n| extend Reason = pack_array(iff(Requests > 50, \"request velocity\", \"\"), iff(Identities > 10, \"identity spraying\", \"\"), iff(UserAgents > 3, \"User-Agent rotation\", \"\"))\n| mv-expand Reason to typeof(string)\n| where isnotempty(Reason)\n| summarize count() by Reason, Window",
+              "size": 0,
+              "title": "Flagged 5-minute windows, by reason",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "barchart",
+              "chartSettings": {
+                "xAxis": "Window",
+                "group": "Reason",
+                "createOtherGroup": 0
+              }
+            },
+            "name": "velocity-chart"
+          },
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "AWSCloudTrail\n| where EventName in (\"FilterLogEvents\", \"ConsoleLogin\", \"InitiateAuth\", \"GetSecretValue\")\n| where SourceIpAddress !endswith \".amazonaws.com\"\n| extend Identity = coalesce(UserIdentityUserName, tostring(parse_json(RequestParameters).userName), tostring(parse_json(RequestParameters).username), UserIdentityArn, UserIdentityPrincipalid, \"unknown\")\n| summarize Requests = count(), Identities = dcount(Identity), UserAgents = dcount(UserAgent), Events = make_set(EventName, 10) by SourceIpAddress, Window = bin(TimeGenerated, 5m)\n| where Requests > 50 or Identities > 10 or UserAgents > 3\n| summarize FlaggedWindows = count(), PeakRequests5m = max(Requests), PeakIdentities = max(Identities), PeakUserAgents = max(UserAgents), Events = make_set(Events, 10), LastSeen = max(Window) by SourceIpAddress\n| top 15 by FlaggedWindows",
+              "size": 0,
+              "title": "Top offending source IPs",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "table"
+            },
+            "name": "velocity-top"
+          }
+        ]
+      },
+      "name": "velocity"
+    },
+    {
+      "type": 12,
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "title": "AWS canary triggers",
+        "items": [
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "AWSCloudTrail\n| where UserIdentityUserName == \"{DecoyUser}\"\n    or RequestParameters has \"{DecoySecret}\"\n| extend Decoy = iff(UserIdentityUserName == \"{DecoyUser}\", \"decoy IAM user\", \"decoy secret\")\n| project TimeGenerated, Decoy, EventName, EventSource, SourceIpAddress, UserAgent, ErrorCode, UserIdentityArn, AWSRegion\n| order by TimeGenerated desc",
+              "size": 0,
+              "title": "Every event touching the decoy user or secret",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "table",
+              "gridSettings": {
+                "formatters": [
+                  {
+                    "columnMatch": "Decoy",
+                    "formatter": 18,
+                    "formatOptions": {
+                      "thresholdsOptions": "colors",
+                      "thresholdsGrid": [
+                        {
+                          "operator": "==",
+                          "thresholdValue": "decoy IAM user",
+                          "representation": "redBright",
+                          "text": "{0}{1}"
+                        },
+                        {
+                          "operator": "Default",
+                          "representation": "orange",
+                          "text": "{0}{1}"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "name": "canary-log"
+          }
+        ]
+      },
+      "name": "canary"
+    },
+    {
+      "type": 12,
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "title": "Web server to shell / recon (Defender XDR)",
+        "items": [
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let WebServerParents = dynamic([\"w3wp.exe\",\"httpd.exe\",\"httpd\",\"apache2\",\"nginx\",\"nginx.exe\",\"tomcat\",\"tomcat.exe\",\"tomcat9.exe\",\"tomcat10.exe\",\"node\",\"node.exe\",\"php-cgi\",\"php-cgi.exe\",\"php-fpm\",\"java\",\"java.exe\"]);\nlet ShellsAndRecon = dynamic([\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\",\"pwsh\",\"bash\",\"sh\",\"dash\",\"zsh\",\"nmap\",\"nmap.exe\",\"sqlmap\",\"sqlmap.py\",\"ffuf\",\"ffuf.exe\",\"nuclei\",\"nuclei.exe\",\"curl\",\"curl.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\",\"netcat\"]);\nDeviceProcessEvents\n| extend WebToShell = tolower(InitiatingProcessFileName) in~ (WebServerParents) and tolower(FileName) in~ (ShellsAndRecon)\n| extend MarkerHit = ProcessCommandLine has_any (\"artex\",\"artx\",\"webhook.site\") or InitiatingProcessCommandLine has_any (\"artex\",\"artx\",\"webhook.site\")\n| where WebToShell or MarkerHit\n| extend DetectionReason = case(WebToShell and MarkerHit, \"web child + ARTEX marker\", WebToShell, \"web server spawned shell/recon\", \"ARTEX marker in command line\")\n| summarize count() by DetectionReason, bin(TimeGenerated, 1h)",
+              "size": 0,
+              "title": "Process-tree hits over time",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "timechart"
+            },
+            "name": "process-chart"
+          },
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "let WebServerParents = dynamic([\"w3wp.exe\",\"httpd.exe\",\"httpd\",\"apache2\",\"nginx\",\"nginx.exe\",\"tomcat\",\"tomcat.exe\",\"tomcat9.exe\",\"tomcat10.exe\",\"node\",\"node.exe\",\"php-cgi\",\"php-cgi.exe\",\"php-fpm\",\"java\",\"java.exe\"]);\nlet ShellsAndRecon = dynamic([\"cmd.exe\",\"powershell.exe\",\"pwsh.exe\",\"pwsh\",\"bash\",\"sh\",\"dash\",\"zsh\",\"nmap\",\"nmap.exe\",\"sqlmap\",\"sqlmap.py\",\"ffuf\",\"ffuf.exe\",\"nuclei\",\"nuclei.exe\",\"curl\",\"curl.exe\",\"nc\",\"nc.exe\",\"ncat\",\"ncat.exe\",\"netcat\"]);\nDeviceProcessEvents\n| extend WebToShell = tolower(InitiatingProcessFileName) in~ (WebServerParents) and tolower(FileName) in~ (ShellsAndRecon)\n| extend MarkerHit = ProcessCommandLine has_any (\"artex\",\"artx\",\"webhook.site\") or InitiatingProcessCommandLine has_any (\"artex\",\"artx\",\"webhook.site\")\n| where WebToShell or MarkerHit\n| extend DetectionReason = case(WebToShell and MarkerHit, \"web child + ARTEX marker\", WebToShell, \"web server spawned shell/recon\", \"ARTEX marker in command line\")\n| project TimeGenerated, DeviceName, DetectionReason, AccountName, InitiatingProcessFileName, InitiatingProcessCommandLine, FileName, ProcessCommandLine\n| order by TimeGenerated desc\n| take 100",
+              "size": 0,
+              "title": "Latest hits",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "table"
+            },
+            "name": "process-table"
+          }
+        ]
+      },
+      "name": "process"
+    },
+    {
+      "type": 12,
+      "content": {
+        "version": "NotebookGroup/1.0",
+        "groupType": "editable",
+        "title": "Honeypot activity",
+        "items": [
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "union isfuzzy=true {HoneypotTable}, (datatable(TimeGenerated: datetime, SrcIp: string, Method: string, Path: string, Status: int, UserAgent: string, Route: string, Tags: dynamic, Severity: string)[])\n| summarize count() by Severity, bin(TimeGenerated, 1h)",
+              "size": 0,
+              "title": "Events over time, by severity",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "timechart",
+              "chartSettings": {
+                "seriesLabelSettings": [
+                  {
+                    "seriesName": "critical",
+                    "color": "redBright"
+                  },
+                  {
+                    "seriesName": "high",
+                    "color": "orange"
+                  },
+                  {
+                    "seriesName": "medium",
+                    "color": "yellow"
+                  },
+                  {
+                    "seriesName": "low",
+                    "color": "gray"
+                  },
+                  {
+                    "seriesName": "info",
+                    "color": "blue"
+                  }
+                ]
+              }
+            },
+            "name": "hp-severity"
+          },
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "union isfuzzy=true {HoneypotTable}, (datatable(TimeGenerated: datetime, SrcIp: string, Method: string, Path: string, Status: int, UserAgent: string, Route: string, Tags: dynamic, Severity: string)[])\n| mv-expand Tag = Tags to typeof(string)\n| summarize Count = count() by Tag\n| order by Count desc",
+              "size": 0,
+              "title": "Detections by tag",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "barchart"
+            },
+            "name": "hp-tags"
+          },
+          {
+            "type": 3,
+            "content": {
+              "version": "KqlItem/1.0",
+              "query": "union isfuzzy=true {HoneypotTable}, (datatable(TimeGenerated: datetime, SrcIp: string, Method: string, Path: string, Status: int, UserAgent: string, Route: string, Tags: dynamic, Severity: string)[])\n| where Severity in (\"critical\", \"high\")\n| project TimeGenerated, Severity, SrcIp, Method, Path, Status, Tags = strcat_array(Tags, \", \"), UserAgent\n| order by TimeGenerated desc\n| take 100",
+              "size": 0,
+              "title": "High and critical events",
+              "timeContextFromParameter": "TimeRange",
+              "queryType": 0,
+              "resourceType": "microsoft.operationalinsights/workspaces",
+              "visualization": "table",
+              "gridSettings": {
+                "formatters": [
+                  {
+                    "columnMatch": "Severity",
+                    "formatter": 18,
+                    "formatOptions": {
+                      "thresholdsOptions": "colors",
+                      "thresholdsGrid": [
+                        {
+                          "operator": "==",
+                          "thresholdValue": "critical",
+                          "representation": "redBright",
+                          "text": "{0}{1}"
+                        },
+                        {
+                          "operator": "Default",
+                          "representation": "orange",
+                          "text": "{0}{1}"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "name": "hp-critical"
+          }
+        ]
+      },
+      "name": "honeypot"
+    }
+  ],
+  "fallbackResourceIds": [],
+  "fromTemplateId": "sentinel-UserWorkbook",
+  "$schema": "https://github.com/Microsoft/Application-Insights-Workbooks/blob/master/schema/workbook.json"
+}

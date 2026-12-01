@@ -1,0 +1,241 @@
+<form version="1.1" theme="dark">
+  <label>ARTEX Detection Kit - Overview</label>
+  <description>Cloud identity velocity, AWS canary triggers and honeypot activity from artex-detection-kit.</description>
+
+  <fieldset submitButton="false" autoRun="true">
+    <input type="time" token="time" searchWhenChanged="true">
+      <label>Time range</label>
+      <default>
+        <earliest>-24h@h</earliest>
+        <latest>now</latest>
+      </default>
+    </input>
+    <input type="text" token="aws_index" searchWhenChanged="true">
+      <label>CloudTrail index</label>
+      <default>aws</default>
+    </input>
+    <input type="text" token="hp_index" searchWhenChanged="true">
+      <label>Honeypot index</label>
+      <default>honeypot</default>
+    </input>
+    <input type="text" token="decoy_user" searchWhenChanged="true">
+      <label>Decoy IAM user</label>
+      <default>svc-backup-prod-legacy</default>
+    </input>
+    <input type="text" token="decoy_secret" searchWhenChanged="true">
+      <label>Decoy secret name</label>
+      <default>prod/payment-gateway/api-key</default>
+    </input>
+  </fieldset>
+
+  <!-- Row 1: headline numbers -->
+  <row>
+    <panel>
+      <title>Source IPs over velocity thresholds</title>
+      <single>
+        <search>
+          <query><![CDATA[
+index=$aws_index$ sourcetype="aws:cloudtrail" eventName IN ("FilterLogEvents", "ConsoleLogin", "InitiateAuth", "GetSecretValue")
+| eval identity=coalesce('userIdentity.userName', 'requestParameters.userName', 'requestParameters.username', 'userIdentity.arn', 'userIdentity.principalId', "unknown")
+| where NOT match(sourceIPAddress, "\.amazonaws\.com$")
+| bin _time span=5m
+| stats count AS requests dc(identity) AS identities dc(userAgent) AS uas BY _time, sourceIPAddress
+| where requests > 50 OR identities > 10 OR uas > 3
+| stats dc(sourceIPAddress) AS flagged_ips
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="colorMode">block</option>
+        <option name="rangeColors">["0x53a051","0xf8be34","0xdc4e41"]</option>
+        <option name="rangeValues">[0,5]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+    <panel>
+      <title>AWS canary triggers</title>
+      <single>
+        <search>
+          <query><![CDATA[
+index=$aws_index$ sourcetype="aws:cloudtrail"
+    (userIdentity.userName="$decoy_user$" OR requestParameters.secretId="$decoy_secret$" OR requestParameters.secretId="*:secret:$decoy_secret$*")
+| stats count AS canary_events
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="colorMode">block</option>
+        <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
+        <option name="rangeValues">[0]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+    <panel>
+      <title>Honeypot critical events (agent acted on a lure)</title>
+      <single>
+        <search>
+          <query><![CDATA[
+index=$hp_index$ sourcetype="artex:honeypot" severity="critical"
+| stats count AS critical_events
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="colorMode">block</option>
+        <option name="rangeColors">["0x53a051","0xdc4e41"]</option>
+        <option name="rangeValues">[0]</option>
+        <option name="useColors">1</option>
+      </single>
+    </panel>
+    <panel>
+      <title>Honeypot unique sources</title>
+      <single>
+        <search>
+          <query><![CDATA[
+index=$hp_index$ sourcetype="artex:honeypot"
+| stats dc(src_ip) AS sources
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+      </single>
+    </panel>
+  </row>
+
+  <!-- Row 2: cloud identity velocity -->
+  <row>
+    <panel>
+      <title>Velocity detections over time, by reason</title>
+      <chart>
+        <search>
+          <query><![CDATA[
+index=$aws_index$ sourcetype="aws:cloudtrail" eventName IN ("FilterLogEvents", "ConsoleLogin", "InitiateAuth", "GetSecretValue")
+| eval identity=coalesce('userIdentity.userName', 'requestParameters.userName', 'requestParameters.username', 'userIdentity.arn', 'userIdentity.principalId', "unknown")
+| where NOT match(sourceIPAddress, "\.amazonaws\.com$")
+| bin _time span=5m
+| stats count AS requests dc(identity) AS identities dc(userAgent) AS uas BY _time, sourceIPAddress
+| eval reason=mvappend(if(requests > 50, "request velocity", null()), if(identities > 10, "identity spraying", null()), if(uas > 3, "User-Agent rotation", null()))
+| where isnotnull(reason)
+| mvexpand reason
+| timechart span=5m count BY reason
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="charting.chart">column</option>
+        <option name="charting.chart.stackMode">stacked</option>
+        <option name="charting.axisTitleY.text">Flagged IP windows</option>
+        <option name="charting.legend.placement">bottom</option>
+      </chart>
+    </panel>
+    <panel>
+      <title>Top offending source IPs</title>
+      <table>
+        <search>
+          <query><![CDATA[
+index=$aws_index$ sourcetype="aws:cloudtrail" eventName IN ("FilterLogEvents", "ConsoleLogin", "InitiateAuth", "GetSecretValue")
+| eval identity=coalesce('userIdentity.userName', 'requestParameters.userName', 'requestParameters.username', 'userIdentity.arn', 'userIdentity.principalId', "unknown")
+| where NOT match(sourceIPAddress, "\.amazonaws\.com$")
+| bin _time span=5m
+| stats count AS requests dc(identity) AS identities dc(userAgent) AS uas values(eventName) AS events BY _time, sourceIPAddress
+| where requests > 50 OR identities > 10 OR uas > 3
+| stats count AS flagged_windows max(requests) AS peak_requests_5m max(identities) AS peak_identities max(uas) AS peak_user_agents values(events) AS events latest(_time) AS last_seen BY sourceIPAddress
+| convert ctime(last_seen)
+| sort - flagged_windows
+| head 15
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+      </table>
+    </panel>
+  </row>
+
+  <!-- Row 3: canary triggers -->
+  <row>
+    <panel>
+      <title>AWS canary trigger log (any hit is an incident)</title>
+      <table>
+        <search>
+          <query><![CDATA[
+index=$aws_index$ sourcetype="aws:cloudtrail"
+    (userIdentity.userName="$decoy_user$" OR requestParameters.secretId="$decoy_secret$" OR requestParameters.secretId="*:secret:$decoy_secret$*")
+| eval decoy=case('userIdentity.userName'=="$decoy_user$", "decoy IAM user", true(), "decoy secret")
+| table _time, decoy, eventName, eventSource, sourceIPAddress, userAgent, errorCode, userIdentity.arn, awsRegion
+| sort - _time
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <format type="color" field="decoy">
+          <colorPalette type="map">{"decoy IAM user":#DC4E41,"decoy secret":#F1813F}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+
+  <!-- Row 4: honeypot -->
+  <row>
+    <panel>
+      <title>Honeypot events over time, by severity</title>
+      <chart>
+        <search>
+          <query><![CDATA[
+index=$hp_index$ sourcetype="artex:honeypot"
+| timechart count BY severity
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="charting.chart">column</option>
+        <option name="charting.chart.stackMode">stacked</option>
+        <option name="charting.fieldColors">{"critical":0xDC4E41,"high":0xF1813F,"medium":0xF8BE34,"low":0x708794,"info":0x5A6E7C}</option>
+        <option name="charting.legend.placement">bottom</option>
+      </chart>
+    </panel>
+    <panel>
+      <title>Honeypot detections by tag</title>
+      <chart>
+        <search>
+          <query><![CDATA[
+index=$hp_index$ sourcetype="artex:honeypot"
+| spath output=tag path=tags{}
+| mvexpand tag
+| stats count BY tag
+| sort - count
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="charting.chart">bar</option>
+        <option name="charting.legend.placement">none</option>
+      </chart>
+    </panel>
+  </row>
+
+  <row>
+    <panel>
+      <title>Honeypot high and critical events</title>
+      <table>
+        <search>
+          <query><![CDATA[
+index=$hp_index$ sourcetype="artex:honeypot" severity IN ("critical", "high")
+| spath output=tags path=tags{}
+| eval tags=mvjoin(tags, ", ")
+| table _time, severity, src_ip, method, path, status, tags, user_agent
+| sort - _time
+| head 100
+]]></query>
+          <earliest>$time.earliest$</earliest>
+          <latest>$time.latest$</latest>
+        </search>
+        <option name="drilldown">none</option>
+        <format type="color" field="severity">
+          <colorPalette type="map">{"critical":#DC4E41,"high":#F1813F}</colorPalette>
+        </format>
+      </table>
+    </panel>
+  </row>
+</form>

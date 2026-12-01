@@ -1,11 +1,15 @@
 # artex-detection-kit
 
-Detection and deception content for catching **ARTEX**, a self-hosted autonomous AI penetration-testing framework, and agents built the same way. The kit works across three layers:
+[![validate](https://github.com/BLuef0x27/artex-detection-kit/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/BLuef0x27/artex-detection-kit/actions/workflows/validate.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
+Detection and deception content for catching **ARTEX**, a self-hosted autonomous AI penetration-testing framework, and agents built the same way. The kit works across three detection layers, with dashboards on top:
 
 | Layer | What it catches | Files |
 |---|---|---|
 | **SIEM / EDR** | Web server processes spawning shells and recon tools; high-velocity cloud credential spraying and recon | `detections/siem-edr/` |
 | **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port | `detections/waf-ids/` |
+| **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
 | **Deception** | AWS decoy credentials and secrets wired to an instant alert, "context bomb" lure files that agents harvest and act on, and a low-interaction web honeypot that serves those lures and logs every probe | `deception/canaries/`, `deception/honeypot/` |
 
 > **Scope.** This is defensive content. Deploy it only on systems you own or are authorized to protect. ARTEX is a legitimate assessment tool; these rules also fire on *authorized* ARTEX runs, so allow-list your own assessment hosts.
@@ -49,7 +53,11 @@ deception/honeypot/
   honeypot.py                            Stdlib-only web decoy, JSONL event log, summarizer
   Dockerfile, docker-compose.yml         Hardened container (non-root, read-only, caps dropped)
   tests/                                 End-to-end tests for every route and tag
-.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform checks
+dashboards/
+  sentinel/artex-detection-workbook.json Sentinel workbook (import via Advanced editor)
+  splunk/artex_detection_overview.xml    Splunk Simple XML dashboard
+  splunk/props.conf                      artex:honeypot sourcetype
+.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard and honeypot checks
 ```
 
 ## Indicator provenance
@@ -142,6 +150,10 @@ docker compose exec honeypot python3 -I /app/honeypot.py summarize
 
 See [`deception/honeypot/README.md`](deception/honeypot/README.md) for the route map, isolation steps and a test plan for running ARTEX against it.
 
+### 4. Dashboards
+
+Import `dashboards/sentinel/artex-detection-workbook.json` (Sentinel → Workbooks → Advanced editor) or `dashboards/splunk/artex_detection_overview.xml` (Splunk → Classic dashboard → Source). Both show velocity detections, canary triggers and honeypot events on one page. See [`dashboards/README.md`](dashboards/README.md) for the data each panel needs and how to ingest the honeypot log.
+
 ## False-positive tuning
 
 | Rule | Common benign trigger | Tuning |
@@ -156,7 +168,7 @@ See [`deception/honeypot/README.md`](deception/honeypot/README.md) for the route
 
 ## Validation and testing
 
-CI (`.github/workflows/validate.yml`) runs `yamllint`, `yaml.safe_load_all` on every YAML file, Sigma required-field and UUID checks, JSONL parsing, `terraform fmt -check` + `terraform validate`, the honeypot test suite, and a Docker build plus a live smoke test of the honeypot container.
+CI (`.github/workflows/validate.yml`) runs `yamllint`, `yaml.safe_load_all` on every YAML file, Sigma required-field and UUID checks, JSONL parsing, `terraform fmt -check` + `terraform validate`, the honeypot test suite, a Docker build plus a live smoke test of the honeypot container, and dashboard parsing with a check that dashboard thresholds match the detection rules.
 
 Run the same checks locally:
 
