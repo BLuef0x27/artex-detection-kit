@@ -35,3 +35,7 @@ Thumbs.db
 # Python
 __pycache__/
 .venv/
+
+# Honeypot runtime
+deception/honeypot/honeypot.env
+deception/honeypot/logs/

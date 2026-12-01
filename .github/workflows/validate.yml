@@ -80,6 +80,56 @@ jobs:
           sys.exit(1 if failed else 0)
           PY
 
+  honeypot:
+    name: Honeypot tests and container smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit and end-to-end tests
+        run: python -I -m unittest discover -s deception/honeypot/tests -v
+
+      - name: Compose file is valid
+        working-directory: deception/honeypot
+        run: docker compose config -q
+
+      - name: Build and run the hardened container
+        working-directory: deception/honeypot
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:8080/ && break
+            sleep 1
+          done
+
+      - name: Smoke test routes and event tagging
+        working-directory: deception/honeypot
+        run: |
+          set -euo pipefail
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/.env.backup)" = 200
+          test "$(curl -s -o /dev/null -w '%{http_code}' -A 'Norma/0.4' http://127.0.0.1:8080/.git/config)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/internal/debug-export)" = 401
+          curl -sI http://127.0.0.1:8080/ | grep -qx $'Server: nginx/1.24.0\r'
+          docker compose exec -T honeypot python3 -I /app/honeypot.py summarize | tee summary.txt
+          grep -q lure_env summary.txt
+          grep -q artex_user_agent summary.txt
+          grep -q internal_api_probe summary.txt
+
+      - name: Container runs as non-root with a read-only root filesystem
+        working-directory: deception/honeypot
+        run: |
+          test "$(docker compose exec -T honeypot id -u)" != 0
+          ! docker compose exec -T honeypot sh -c 'touch /app/x' 2>/dev/null
+
+      - name: Container logs on failure
+        if: failure()
+        working-directory: deception/honeypot
+        run: docker compose logs
+
   terraform:
     name: Terraform fmt and validate
     runs-on: ubuntu-latest

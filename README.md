@@ -6,7 +6,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 |---|---|---|
 | **SIEM / EDR** | Web server processes spawning shells and recon tools; high-velocity cloud credential spraying and recon | `detections/siem-edr/` |
 | **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port | `detections/waf-ids/` |
-| **Deception** | AWS decoy credentials and secrets wired to an instant alert, plus "context bomb" lure files that agents harvest and act on | `deception/canaries/` |
+| **Deception** | AWS decoy credentials and secrets wired to an instant alert, "context bomb" lure files that agents harvest and act on, and a low-interaction web honeypot that serves those lures and logs every probe | `deception/canaries/`, `deception/honeypot/` |
 
 > **Scope.** This is defensive content. Deploy it only on systems you own or are authorized to protect. ARTEX is a legitimate assessment tool; these rules also fire on *authorized* ARTEX runs, so allow-list your own assessment hosts.
 
@@ -45,6 +45,10 @@ detections/
 deception/canaries/
   terraform/                             Decoy IAM user + secret + CloudTrail alarm
   decoys/context-bombs/                  Lure templates (placeholders only)
+deception/honeypot/
+  honeypot.py                            Stdlib-only web decoy, JSONL event log, summarizer
+  Dockerfile, docker-compose.yml         Hardened container (non-root, read-only, caps dropped)
+  tests/                                 End-to-end tests for every route and tag
 .github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform checks
 ```
 
@@ -127,6 +131,17 @@ The decoy key's secret is stored in Terraform state, so use an encrypted remote 
 
 AI agents that harvest coding-assistant histories and env backups will try the webhook URL, the token or the AWS key, and every one of those fires an alert.
 
+**Web honeypot.** `deception/honeypot/` is a low-interaction decoy portal that serves the lures above over HTTP and points them back at itself, so an agent that reads a lure and acts on it produces a `critical` event. It runs in a hardened container:
+
+```bash
+cd deception/honeypot
+cp honeypot.env.example honeypot.env   # set canary values
+docker compose up -d --build           # 127.0.0.1:8080 by default
+docker compose exec honeypot python3 -I /app/honeypot.py summarize
+```
+
+See [`deception/honeypot/README.md`](deception/honeypot/README.md) for the route map, isolation steps and a test plan for running ARTEX against it.
+
 ## False-positive tuning
 
 | Rule | Common benign trigger | Tuning |
@@ -141,13 +156,14 @@ AI agents that harvest coding-assistant histories and env backups will try the w
 
 ## Validation and testing
 
-CI (`.github/workflows/validate.yml`) runs `yamllint`, `yaml.safe_load_all` on every YAML file, Sigma required-field and UUID checks, JSONL parsing, and `terraform fmt -check` + `terraform validate`.
+CI (`.github/workflows/validate.yml`) runs `yamllint`, `yaml.safe_load_all` on every YAML file, Sigma required-field and UUID checks, JSONL parsing, `terraform fmt -check` + `terraform validate`, the honeypot test suite, and a Docker build plus a live smoke test of the honeypot container.
 
 Run the same checks locally:
 
 ```bash
 python3 -c "import yaml,glob; [list(yaml.safe_load_all(open(f))) for f in glob.glob('**/*.yml', recursive=True)]" && echo YAML OK
 python3 -c "import json; [json.loads(l) for l in open('deception/canaries/decoys/context-bombs/fake-claude-session.jsonl') if l.strip()]" && echo JSONL OK
+python3 -I -m unittest discover -s deception/honeypot/tests -v
 cd deception/canaries/terraform && terraform fmt -check && terraform init -backend=false && terraform validate
 sudo suricata -T -c /etc/suricata/suricata.yaml -S detections/waf-ids/suricata-artex.rules
 ```

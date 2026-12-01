@@ -1,0 +1,52 @@
+# artex-detection-kit honeypot
+#   cp honeypot.env.example honeypot.env   # then set your canary values
+#   docker compose up -d --build
+#   docker compose exec honeypot python3 -I /app/honeypot.py summarize
+#
+# Exposure: binds to 127.0.0.1 by default. To let a lab attacker (for example
+# ARTEX) reach it, set HONEYPOT_BIND to this host's LAN IP. Never bind it to a
+# production network or the internet without reading the README safety notes.
+name: artex-honeypot
+
+services:
+  honeypot:
+    build:
+      context: ..
+      dockerfile: honeypot/Dockerfile
+    image: artex-detection-kit/honeypot:local
+    restart: unless-stopped
+    env_file:
+      - path: honeypot.env
+        required: false
+    ports:
+      - "${HONEYPOT_BIND:-127.0.0.1}:${HONEYPOT_PUBLISH_PORT:-8080}:8080"
+    volumes:
+      - honeypot-logs:/var/log/honeypot
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - decoy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  decoy:
+    driver: bridge
+    ipam:
+      config:
+        # Fixed subnet so the README's egress-blocking firewall rule can target it.
+        - subnet: 172.31.250.0/24
+
+volumes:
+  honeypot-logs:
