@@ -1,0 +1,103 @@
+name: validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  yaml-jsonl:
+    name: YAML and JSONL syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install validators
+        run: pip install pyyaml==6.0.2 yamllint==1.35.1
+
+      - name: yamllint
+        run: |
+          yamllint -d '{extends: relaxed, rules: {line-length: disable}}' \
+            .github/workflows detections
+
+      - name: Parse every YAML document (yaml.safe_load_all)
+        run: |
+          python - <<'PY'
+          import pathlib, sys, yaml
+          failed = False
+          files = [p for p in pathlib.Path(".").rglob("*") if p.suffix in {".yml", ".yaml"} and ".git" not in p.parts]
+          for path in sorted(files):
+              try:
+                  docs = [d for d in yaml.safe_load_all(path.read_text()) if d is not None]
+                  print(f"ok   {path} ({len(docs)} document(s))")
+              except yaml.YAMLError as exc:
+                  failed = True
+                  print(f"FAIL {path}: {exc}")
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: Check Sigma rule required fields
+        run: |
+          python - <<'PY'
+          import sys, uuid, yaml
+          path = "detections/siem-edr/sigma-artex-behavioral.yml"
+          required = {"title", "id", "logsource", "detection", "level"}
+          failed = False
+          for doc in yaml.safe_load_all(open(path)):
+              missing = required - doc.keys()
+              if missing or "condition" not in doc["detection"]:
+                  failed = True
+                  print(f"FAIL {doc.get('title')}: missing {sorted(missing) or ['detection.condition']}")
+                  continue
+              uuid.UUID(doc["id"])
+              print(f"ok   {doc['title']}")
+          sys.exit(1 if failed else 0)
+          PY
+
+      - name: Validate JSONL (one JSON object per line)
+        run: |
+          python - <<'PY'
+          import json, pathlib, sys
+          failed = False
+          for path in sorted(pathlib.Path(".").rglob("*.jsonl")):
+              for n, line in enumerate(path.read_text().splitlines(), 1):
+                  if not line.strip():
+                      continue
+                  try:
+                      if not isinstance(json.loads(line), dict):
+                          raise ValueError("line is not a JSON object")
+                  except ValueError as exc:
+                      failed = True
+                      print(f"FAIL {path}:{n}: {exc}")
+              print(f"checked {path}")
+          sys.exit(1 if failed else 0)
+          PY
+
+  terraform:
+    name: Terraform fmt and validate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: deception/canaries/terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+
+      - name: terraform fmt
+        run: terraform fmt -check -recursive -diff
+
+      - name: terraform init (no backend)
+        run: terraform init -backend=false -input=false
+
+      - name: terraform validate
+        run: terraform validate

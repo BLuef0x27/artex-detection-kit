@@ -1,0 +1,47 @@
+// =============================================================================
+// ARTEX Detection Kit - Web server process spawning shells / recon tools
+// Platform : Microsoft Defender XDR (Advanced Hunting) / Microsoft Sentinel
+// Table    : DeviceProcessEvents
+// ATT&CK   : T1505.003 (Web Shell), T1059 (Command and Scripting Interpreter),
+//            T1595 (Active Scanning), T1567 (Exfiltration Over Web Service)
+// Purpose  : An autonomous agent that lands code execution through a web app
+//            typically runs shells and recon tooling as a child of the web
+//            server process. This hunts for that parent -> child pattern and
+//            for command lines carrying ARTEX-related markers.
+// Tuning   : See README.md "False-positive tuning". Health-check scripts and
+//            Java/Node apps that legitimately shell out to curl are the most
+//            common benign hits; allow-list them by full command line.
+// =============================================================================
+let lookback = 1d;
+let WebServerParents = dynamic([
+    "w3wp.exe", "httpd.exe", "httpd", "apache2", "nginx", "nginx.exe",
+    "tomcat", "tomcat.exe", "tomcat9.exe", "tomcat10.exe",
+    "node", "node.exe", "php-cgi", "php-cgi.exe", "php-fpm", "java", "java.exe"
+]);
+let ShellsAndRecon = dynamic([
+    // shells
+    "cmd.exe", "powershell.exe", "pwsh.exe", "pwsh", "bash", "sh", "dash", "zsh",
+    // recon / exploitation tooling
+    "nmap", "nmap.exe", "sqlmap", "sqlmap.py", "ffuf", "ffuf.exe",
+    "nuclei", "nuclei.exe", "curl", "curl.exe",
+    // network utilities
+    "nc", "nc.exe", "ncat", "ncat.exe", "netcat"
+]);
+let CommandLineMarkers = dynamic(["artex", "artx", "webhook.site"]);
+DeviceProcessEvents
+| where Timestamp > ago(lookback)
+| extend ParentName = tolower(InitiatingProcessFileName), ChildName = tolower(FileName)
+| extend WebToShell = ParentName in~ (WebServerParents) and ChildName in~ (ShellsAndRecon)
+| extend MarkerHit = ProcessCommandLine has_any (CommandLineMarkers)
+                     or InitiatingProcessCommandLine has_any (CommandLineMarkers)
+| where WebToShell or MarkerHit
+| extend DetectionReason = case(
+    WebToShell and MarkerHit, "web-server child process + ARTEX marker in command line",
+    WebToShell,               "web-server process spawned shell/recon tool",
+                              "ARTEX marker in command line")
+| project Timestamp, DeviceName, DetectionReason,
+          AccountDomain, AccountName,
+          InitiatingProcessFileName, InitiatingProcessCommandLine,
+          FileName, ProcessCommandLine, FolderPath, SHA256,
+          ReportId, DeviceId
+| order by Timestamp desc

@@ -1,0 +1,110 @@
+# ARTEX Detection Kit - Sigma rule collection (two rules, one YAML document each).
+# Convert with sigma-cli, e.g.:
+#   sigma convert -t splunk  -p sysmon detections/siem-edr/sigma-artex-behavioral.yml
+#   sigma convert -t kusto   -p microsoft_xdr detections/siem-edr/sigma-artex-behavioral.yml
+title: Web Server Process Spawning Shell or Recon Tool (ARTEX Behavior)
+id: 4f7c2a1e-9b3d-4c8e-a6f1-2d5e8b0c7a91
+status: experimental
+description: |
+  Detects a web server or application runtime process spawning a command shell,
+  network utility or offensive recon tool, or any process whose command line
+  contains ARTEX-related markers. This is the typical execution chain when an
+  autonomous AI attack agent turns a web vulnerability into command execution.
+references:
+  - https://github.com/BLuef0x27/artex-detection-kit
+author: artex-detection-kit contributors
+date: 2026-11-30
+tags:
+  - attack.persistence
+  - attack.t1505.003
+  - attack.execution
+  - attack.t1059
+  - attack.reconnaissance
+  - attack.t1595
+logsource:
+  category: process_creation
+detection:
+  selection_parent:
+    ParentImage|endswith:
+      - '\w3wp.exe'
+      - '\httpd.exe'
+      - '/httpd'
+      - '/apache2'
+      - '/nginx'
+      - '\nginx.exe'
+      - '/tomcat'
+      - '\tomcat9.exe'
+      - '\tomcat10.exe'
+      - '/node'
+      - '\node.exe'
+      - '/php-cgi'
+      - '\php-cgi.exe'
+      - '/php-fpm'
+      - '/java'
+      - '\java.exe'
+  selection_child:
+    Image|endswith:
+      - '\cmd.exe'
+      - '\powershell.exe'
+      - '\pwsh.exe'
+      - '/bash'
+      - '/sh'
+      - '/dash'
+      - '/zsh'
+      - '/nmap'
+      - '\nmap.exe'
+      - '/sqlmap'
+      - '/ffuf'
+      - '\ffuf.exe'
+      - '/nuclei'
+      - '\nuclei.exe'
+      - '/curl'
+      - '\curl.exe'
+      - '/nc'
+      - '/ncat'
+      - '\ncat.exe'
+      - '/netcat'
+  selection_marker:
+    CommandLine|contains:
+      - 'artex'
+      - 'artx'
+      - 'webhook.site'
+  condition: (selection_parent and selection_child) or selection_marker
+falsepositives:
+  - Application health checks or deployment hooks that call curl from a Java or Node process
+  - Administrative scripts launched through a web-based management console
+  - Security teams running authorized ARTEX assessments (allow-list the assessment host)
+level: high
+---
+title: Anomalous User-Agent Associated With ARTEX and Forks
+id: 8e1d5b3a-2c4f-4a7e-9d6b-1f0a3c5e7b24
+status: experimental
+description: |
+  Detects HTTP requests whose User-Agent contains strings reported for ARTEX
+  deployments and forks. ARTEX lets the operator set the User-Agent
+  (ARTEX_TARGET_USER_AGENT), so these strings catch default or careless
+  configurations only. See the README provenance table before relying on them.
+references:
+  - https://github.com/BLuef0x27/artex-detection-kit
+author: artex-detection-kit contributors
+date: 2026-11-30
+tags:
+  - attack.reconnaissance
+  - attack.t1595.002
+  - attack.initial-access
+  - attack.t1190
+logsource:
+  category: webserver
+detection:
+  selection:
+    cs-user-agent|contains:
+      - 'artex'
+      - 'Norma/0.4'
+      - 'Rex_Enrich'
+      - 'infra-hunt'
+      - 'verify-911-probe'
+  condition: selection
+falsepositives:
+  - Authorized internal ARTEX assessments
+  - Unrelated software whose User-Agent happens to contain one of these substrings
+level: medium

@@ -1,0 +1,38 @@
+``` =============================================================================
+ARTEX Detection Kit - High-velocity credential spraying and cloud recon
+Platform : Splunk (Splunk Add-on for AWS, sourcetype aws:cloudtrail)
+ATT&CK   : T1110.003 (Password Spraying), T1078.004 (Cloud Accounts),
+           T1580 (Cloud Infrastructure Discovery), T1555 (Credentials from
+           Password Stores - Secrets Manager)
+Logic    : Fixed 5-minute buckets per source IP. Fires when one IP
+           - sends more than 50 of the watched calls, OR
+           - touches more than 10 distinct identities, OR
+           - rotates through more than 3 User-Agents.
+Notes    : - Adjust index= to your CloudTrail index.
+           - FilterLogEvents is a CloudWatch Logs read call; confirm your trail
+             records it (some environments only capture it as a data event).
+           - InitiateAuth is Amazon Cognito; the username is often only present
+             in requestParameters, hence the coalesce below.
+           - Rows whose sourceIPAddress is an AWS service hostname are dropped.
+============================================================================= ```
+index=aws sourcetype="aws:cloudtrail"
+    eventName IN ("FilterLogEvents", "ConsoleLogin", "InitiateAuth", "GetSecretValue")
+| eval identity=coalesce('userIdentity.userName', 'requestParameters.userName', 'requestParameters.username', 'userIdentity.arn', 'userIdentity.principalId', "unknown")
+| where NOT match(sourceIPAddress, "\.amazonaws\.com$")
+| bin _time span=5m
+| stats count AS requests,
+        dc(identity) AS distinct_identities,
+        dc(userAgent) AS distinct_user_agents,
+        values(eventName) AS event_names,
+        values(errorCode) AS error_codes,
+        values(identity) AS identities,
+        values(userAgent) AS user_agents
+    BY _time, sourceIPAddress
+| where requests > 50 OR distinct_identities > 10 OR distinct_user_agents > 3
+| eval detection_reason=mvappend(
+        if(requests > 50, "request velocity (" . requests . " in 5m)", null()),
+        if(distinct_identities > 10, "identity spraying (" . distinct_identities . " identities)", null()),
+        if(distinct_user_agents > 3, "User-Agent rotation (" . distinct_user_agents . " UAs)", null()))
+| eval severity=case(mvcount(detection_reason) >= 2, "high", true(), "medium")
+| table _time, sourceIPAddress, severity, detection_reason, requests, distinct_identities, distinct_user_agents, event_names, error_codes, identities, user_agents
+| sort - _time
