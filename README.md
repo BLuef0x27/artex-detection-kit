@@ -8,7 +8,8 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 | Layer | What it catches | Files |
 |---|---|---|
 | **SIEM / EDR** | Web server processes spawning shells and recon tools; offensive-tool staging on compromised hosts; high-velocity cloud credential spraying and recon; user-agent/path-diversity web scanning | `detections/siem-edr/` |
-| **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port, server-segment fetch of offensive tooling | `detections/waf-ids/` |
+| **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port, server-segment fetch of offensive tooling, ARTEX console auth cookie | `detections/waf-ids/` |
+| **Host / DFIR** | Source-verified indicators that an ARTEX console/instance is running: `artex_token` cookie, JWT subject, DB name, env vars, session and worker-chat markers, enrichment-prober fingerprint | `detections/ARTEX-IOCs.md` |
 | **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
 | **Deception** | AWS decoy credentials and secrets wired to an instant alert, "context bomb" lure files that agents harvest and act on, and a low-interaction web honeypot that serves those lures and logs every probe | `deception/canaries/`, `deception/honeypot/` |
 
@@ -25,7 +26,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
    │  WAF / IDS  │          │  App / host     │            │  Cloud (AWS)     │
    │ Suricata    │  allowed │  EDR telemetry  │  harvested │  CloudTrail →    │
    │ ModSecurity │ ───────► │  (Defender/     │ ─────────► │  CloudWatch Logs │
-   │ 9001001-005 │          │  Sysmon)        │   lures    │  metric filter   │
+   │ 9001001-006 │          │  Sysmon)        │   lures    │  metric filter   │
    │ 990010-012  │          │  KQL / Sigma    │            │  → alarm → SNS   │
    └─────────────┘          └─────────────────┘            └──────────────────┘
      block/alert at           web→shell chains,             decoy IAM user,
@@ -39,6 +40,7 @@ Each layer assumes the one before it may be bypassed. An agent that slips past t
 
 ```
 detections/
+  ARTEX-IOCs.md                          Source-verified host/console indicators (DFIR, file:line)
   siem-edr/
     sentinel-artex-process-tree.kql      Defender XDR / Sentinel (DeviceProcessEvents)
     splunk-cloud-identity-velocity.spl   Splunk, aws:cloudtrail
@@ -46,7 +48,7 @@ detections/
     sentinel-web-ua-path-diversity.kql   Sentinel/Defender, web access logs (UA + path diversity)
     sigma-artex-behavioral.yml           Sigma collection: process_creation + webserver + tool-fetch
   waf-ids/
-    suricata-artex.rules                 SIDs 9001001-9001005
+    suricata-artex.rules                 SIDs 9001001-9001006
     modsecurity-artex.conf               Rule IDs 990010-990012
 deception/canaries/
   terraform/                             Decoy IAM user + secret + CloudTrail alarm
@@ -66,13 +68,19 @@ dashboards/
 
 ARTEX lets the operator set its target User-Agent (`ARTEX_TARGET_USER_AGENT`), and **the default is empty**. Requests then carry the underlying client's normal User-Agent (Go's `net/http`, curl, python-requests and so on). User-Agent rules therefore catch default or careless deployments only. The behavioral rules (process tree, velocity, JWT, deception) do not depend on the User-Agent.
 
+Host- and console-side indicators that identify an ARTEX *deployment* (console cookie, JWT subject, DB name, env vars, session markers), each **verified by reading the ARTEX source with file:line**, live in [`detections/ARTEX-IOCs.md`](detections/ARTEX-IOCs.md). Those identify that ARTEX is *present*; they are not payloads an attacker sends to your web apps.
+
 | Indicator | Status | Notes |
 |---|---|---|
 | Console / API on TCP **8787** | Verified in ARTEX source (`Dockerfile`, compose files) | Bound to `127.0.0.1` by default; exposed only when the operator changes `ARTEX_BIND_ADDR` |
 | Capture proxy on TCP **8788** | Verified in ARTEX source | Included in SID 9001004 |
+| Console cookie `artex_token`, JWT subject `ARTEX`, DB `artex`, `ARTEX_PG_DSN`, `exploration_nodes`, worker-chat marker, `exp%d-worker-i%d` session pattern | **Verified in ARTEX source** (file:line) | Identify an ARTEX *instance*, not an inbound attack. Full table + Suricata 9001006 in [ARTEX-IOCs.md](detections/ARTEX-IOCs.md) |
+| Enrichment-prober HTTP fingerprint (`InsecureSkipVerify`, no keep-alive, no redirects, no `Accept` header) | **Verified in ARTEX source** (`enrich/enrich.go`) | The strongest *inbound* recon signal; UA-independent, survives CloakBrowser. Capture JA3/JA4 in your lab to productionize — see [ARTEX-IOCs.md](detections/ARTEX-IOCs.md) |
 | User-Agent is operator-configurable, empty by default | Verified in ARTEX source (`egress` package) | Why UA rules are low-confidence |
 | `artex` substring in User-Agent / command line | Reported | Common in operator-chosen UAs and custom tooling |
-| `Norma/0.4`, `Rex_Enrich`, `infra-hunt`, `verify-911-probe` | **Reported, not verified in source** | Attributed to forks and specific deployments. Validate against your own telemetry before blocking |
+| `norma/0.4` WebFetch UA | **Dependency-bound** (norma `v0.4.10`, `go.mod`) | Emitted by the norma library, not the ARTEX repo; moves when the dep bumps. AhnLab reports it in live traffic |
+| `artex-enrich/1.0` enrichment-prober UA | **Not in current source** | The prober sets no custom UA by default; likely fork- or version-specific. See [ARTEX-IOCs.md](detections/ARTEX-IOCs.md) |
+| `Rex_Enrich`, `infra-hunt`, `verify-911-probe` | **Reported, not verified in source** | Attributed to forks and specific deployments. Validate against your own telemetry before blocking |
 | `artx`, `webhook.site`, `csai-` markers | **Reported, not verified in source** | `webhook.site` is a generic out-of-band testing service used by many tools |
 | User-Agent / source-IP rotation within one scan | **Reported** (SOCFortress, Nov 2026) | Caught behaviorally by the UA + path-diversity rules, which ignore the UA *values*; no reliable string to match |
 | Runtime "dynamic tool fetch" by worker agents | **Reported; partially contradicted by source** | ARTEX's `Dockerfile` pre-installs its scanners, so for ARTEX itself the tool-fetch rules target *post-exploitation staging on the victim host* and *forks that pull tools at runtime*, not the ARTEX container |
@@ -170,6 +178,7 @@ Import `dashboards/sentinel/artex-detection-workbook.json` (Sentinel → Workboo
 | ModSec 990012 | Real users named *Canary*, QA accounts containing `probe` or `pentest` | Narrow the list, or move the rule to `pass` + logging and alert on volume |
 | Sigma tool-fetch / Suricata 9001005 | CI build hosts, golden-image pipelines, developers installing a named package, your own assessors | Scope to server/DMZ segments; allow-list build, CI and assessment hosts by host + operator |
 | Splunk / KQL UA + path diversity | NAT egress IPs, SSO brokers, CDNs, synthetic monitors, vuln scanners you run yourself | Exclude known egress IPs with a lookup; baseline 7-30 days and tune thresholds before enabling |
+| Suricata 9001006 | Your own authorized ARTEX console; an unrelated app that names a cookie `artex_token` | Allow-list the assessment console host/IP; this flags an ARTEX *instance*, not an inbound attack |
 | Deception (all) | None by design: nothing legitimate touches decoys | If one fires, treat it as an incident, not noise |
 
 ## Validation and testing

@@ -1,6 +1,6 @@
 # =============================================================================
 # ARTEX Detection Kit - Suricata IDS/IPS rules
-# SID range : 9001001 - 9001005 (local range; renumber if it collides)
+# SID range : 9001001 - 9001006 (local range; renumber if it collides)
 # Requires  : Suricata 6.0+ (sticky buffers http.user_agent / http.uri / http.header)
 # Test      : suricata -T -S detections/waf-ids/suricata-artex.rules -c /etc/suricata/suricata.yaml
 # To block instead of alert in IPS mode, change "alert" to "drop".
@@ -28,3 +28,11 @@ alert tcp $HOME_NET any -> $EXTERNAL_NET [8787,8788] (msg:"ARTEX-KIT Outbound co
 # (or define a $SERVER_NET and use it as the source) and allow-list CI/build hosts. HTTPS hides the
 # URI, so pair this with the Sigma process rule and with egress filtering on server segments.
 alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"ARTEX-KIT Server segment fetching offensive tooling"; flow:established,to_server; http.method; content:"GET"; http.uri; pcre:"/(?:nuclei(?:-templates)?|httpx|ffuf|subfinder|katana|naabu|dnsx|masscan|sqlmap|bbot|projectdiscovery|interactsh|netexec|crackmapexec|impacket|bloodhound|responder|enum4linux)/i"; classtype:policy-violation; sid:9001005; rev:1; metadata:created_at 2026_12_03, attack_target Internal_Server, mitre_technique_id T1105;)
+
+# 9001006 - ARTEX/fork console authentication cookie (artex_token) seen on the wire.
+# Identifies an ARTEX CONSOLE/API instance (not an inbound web attack): the cookie is set by
+# ARTEX's own auth layer (server/auth.go, verified) and is kept even by the heavily rebranded
+# ScopeWeaver fork. Complements 9001004 (console/proxy port) and catches a console on a
+# non-default port. See detections/ARTEX-IOCs.md for host-side artifacts.
+# FP note: your own authorized ARTEX assessment console will also match - allow-list it.
+alert http any any -> any any (msg:"ARTEX-KIT ARTEX or fork console auth cookie artex_token"; flow:established,to_server; http.cookie; content:"artex_token"; nocase; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001006; rev:1; metadata:created_at 2026_12_03, attack_target Any, mitre_technique_id T1071.001;)

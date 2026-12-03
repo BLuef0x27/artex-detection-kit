@@ -24,6 +24,31 @@ The lures are **self-referential**: the docs, the env backup and the AI session 
 
 Every event also carries `artex_user_agent` / `tool_user_agent` and `jwt_alg_none` tags when they apply.
 
+## Evading agent-side honeypot detection
+
+Some ARTEX forks ship their own honeypot detector (the `artex-ymh` fork's `honeydetect/`
+module, per third-party source analysis — vastzero / OSINT Team, Nov 2026). Its implemented
+layer is a set of **static L1 fingerprints** matching a fixed list of honeypot *products* —
+Cowrie, OpenCanary, Kippo, Glastopf, HFish and Dionaea — on their default SSH/FTP banners,
+HTTP titles/bodies and TLS cert subjects. This decoy poses as a **bespoke payments portal
+over HTTP**, matches none of those product fingerprints, and ships no default product
+banners, so it is **not** caught by that layer. Keep it that way:
+
+- Do not adopt a default banner, title or cert from any of those six products. If you later
+  add an SSH/FTP decoy, set a custom banner — never Cowrie's `SSH-2.0-OpenSSH_6.0p1
+  Debian-4+deb7u2`, OpenCanary's defaults, etc.
+- The same fork reportedly has a **tarpit breaker that stops after ~40 fetches per host**.
+  Front-load the lures so an agent reaches `canary_reuse` well before then. A client that
+  probes briskly and then **stops abruptly around 40 requests** is itself worth flagging as a
+  possible ARTEX-ymh agent hitting its breaker.
+- That fork also reportedly runs a **hashed egress filter** that blocks outbound commands
+  containing registered secrets. Our canary works by the agent *using* the decoy
+  credential/webhook, not by exfiltrating the raw string, so it is not defeated by that
+  filter — but keep lure tokens looking like ordinary values, not obvious canaries.
+
+These fork behaviours are **reported, not independently verified here**; treat the evasion as
+a design guideline, not a guarantee.
+
 ## Run it
 
 **Docker (recommended).** Runs as a non-root user with a read-only filesystem, all capabilities dropped, and memory and PID limits.
