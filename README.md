@@ -7,8 +7,8 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 
 | Layer | What it catches | Files |
 |---|---|---|
-| **SIEM / EDR** | Web server processes spawning shells and recon tools; high-velocity cloud credential spraying and recon | `detections/siem-edr/` |
-| **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port | `detections/waf-ids/` |
+| **SIEM / EDR** | Web server processes spawning shells and recon tools; offensive-tool staging on compromised hosts; high-velocity cloud credential spraying and recon; user-agent/path-diversity web scanning | `detections/siem-edr/` |
+| **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port, server-segment fetch of offensive tooling | `detections/waf-ids/` |
 | **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
 | **Deception** | AWS decoy credentials and secrets wired to an instant alert, "context bomb" lure files that agents harvest and act on, and a low-interaction web honeypot that serves those lures and logs every probe | `deception/canaries/`, `deception/honeypot/` |
 
@@ -25,7 +25,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
    │  WAF / IDS  │          │  App / host     │            │  Cloud (AWS)     │
    │ Suricata    │  allowed │  EDR telemetry  │  harvested │  CloudTrail →    │
    │ ModSecurity │ ───────► │  (Defender/     │ ─────────► │  CloudWatch Logs │
-   │ 9001001-004 │          │  Sysmon)        │   lures    │  metric filter   │
+   │ 9001001-005 │          │  Sysmon)        │   lures    │  metric filter   │
    │ 990010-012  │          │  KQL / Sigma    │            │  → alarm → SNS   │
    └─────────────┘          └─────────────────┘            └──────────────────┘
      block/alert at           web→shell chains,             decoy IAM user,
@@ -42,9 +42,11 @@ detections/
   siem-edr/
     sentinel-artex-process-tree.kql      Defender XDR / Sentinel (DeviceProcessEvents)
     splunk-cloud-identity-velocity.spl   Splunk, aws:cloudtrail
-    sigma-artex-behavioral.yml           Sigma collection: process_creation + webserver
+    splunk-web-ua-path-diversity.spl     Splunk, web access logs (UA + path diversity)
+    sentinel-web-ua-path-diversity.kql   Sentinel/Defender, web access logs (UA + path diversity)
+    sigma-artex-behavioral.yml           Sigma collection: process_creation + webserver + tool-fetch
   waf-ids/
-    suricata-artex.rules                 SIDs 9001001-9001004
+    suricata-artex.rules                 SIDs 9001001-9001005
     modsecurity-artex.conf               Rule IDs 990010-990012
 deception/canaries/
   terraform/                             Decoy IAM user + secret + CloudTrail alarm
@@ -72,6 +74,8 @@ ARTEX lets the operator set its target User-Agent (`ARTEX_TARGET_USER_AGENT`), a
 | `artex` substring in User-Agent / command line | Reported | Common in operator-chosen UAs and custom tooling |
 | `Norma/0.4`, `Rex_Enrich`, `infra-hunt`, `verify-911-probe` | **Reported, not verified in source** | Attributed to forks and specific deployments. Validate against your own telemetry before blocking |
 | `artx`, `webhook.site`, `csai-` markers | **Reported, not verified in source** | `webhook.site` is a generic out-of-band testing service used by many tools |
+| User-Agent / source-IP rotation within one scan | **Reported** (SOCFortress, Nov 2026) | Caught behaviorally by the UA + path-diversity rules, which ignore the UA *values*; no reliable string to match |
+| Runtime "dynamic tool fetch" by worker agents | **Reported; partially contradicted by source** | ARTEX's `Dockerfile` pre-installs its scanners, so for ARTEX itself the tool-fetch rules target *post-exploitation staging on the victim host* and *forks that pull tools at runtime*, not the ARTEX container |
 
 If you can confirm or refute an indicator, please open an issue with sanitized evidence.
 
@@ -79,9 +83,9 @@ If you can confirm or refute an indicator, please open an issue with sanitized e
 
 ### 1. SIEM / EDR
 
-**Microsoft Defender XDR / Sentinel.** Paste `sentinel-artex-process-tree.kql` into Advanced Hunting, run it over 7–30 days to baseline, then save it as a custom detection rule (frequency 1h, lookback 1d).
+**Microsoft Defender XDR / Sentinel.** Paste `sentinel-artex-process-tree.kql` into Advanced Hunting, run it over 7–30 days to baseline, then save it as a custom detection rule (frequency 1h, lookback 1d). `sentinel-web-ua-path-diversity.kql` is a separate analytics rule over web access logs; point it at your web table (`W3CIISLog`, App Gateway, WAF) and baseline it the same way.
 
-**Splunk.** Change `index=aws` to your CloudTrail index and save `splunk-cloud-identity-velocity.spl` as a scheduled search (cron `*/5 * * * *`, time range `-10m`, trigger when results > 0). It needs the Splunk Add-on for AWS (`sourcetype=aws:cloudtrail`).
+**Splunk.** Change `index=aws` to your CloudTrail index and save `splunk-cloud-identity-velocity.spl` as a scheduled search (cron `*/5 * * * *`, time range `-10m`, trigger when results > 0). It needs the Splunk Add-on for AWS (`sourcetype=aws:cloudtrail`). `splunk-web-ua-path-diversity.spl` runs the same way over web access logs — set `index=web` and the sourcetype list to match your estate.
 
 **Sigma.** Convert the collection to your backend:
 
@@ -164,6 +168,8 @@ Import `dashboards/sentinel/artex-detection-workbook.json` (Sentinel → Workboo
 | Suricata 9001004 | **RStudio Server uses 8787 by default** | Add `!` exceptions for known RStudio destinations, or scope `$EXTERNAL_NET` |
 | Suricata 9001003 / ModSec 990011 | Developers testing OAuth against `localhost` | Exclude dev and staging hosts; keep the rule on production |
 | ModSec 990012 | Real users named *Canary*, QA accounts containing `probe` or `pentest` | Narrow the list, or move the rule to `pass` + logging and alert on volume |
+| Sigma tool-fetch / Suricata 9001005 | CI build hosts, golden-image pipelines, developers installing a named package, your own assessors | Scope to server/DMZ segments; allow-list build, CI and assessment hosts by host + operator |
+| Splunk / KQL UA + path diversity | NAT egress IPs, SSO brokers, CDNs, synthetic monitors, vuln scanners you run yourself | Exclude known egress IPs with a lookup; baseline 7-30 days and tune thresholds before enabling |
 | Deception (all) | None by design: nothing legitimate touches decoys | If one fires, treat it as an incident, not noise |
 
 ## Validation and testing

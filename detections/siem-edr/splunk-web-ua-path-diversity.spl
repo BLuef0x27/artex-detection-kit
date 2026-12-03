@@ -1,0 +1,36 @@
+``` =============================================================================
+ARTEX Detection Kit - User-Agent + URL-path diversity (web access logs)
+Platform : Splunk (web access logs; adapt the base search to your sourcetypes)
+ATT&CK   : T1595.002 (Active Scanning: Vulnerability Scanning),
+           T1190 (Exploit Public-Facing Application)
+Logic    : Fixed 5-minute buckets per (src, dest). Fires when one source hits
+           one host with
+           - more than 50 requests, AND
+           - more than 3 distinct User-Agents, AND
+           - more than 20 distinct URL paths.
+Rationale: SOCFortress reports that ARTEX "continually varies source IP and
+           HTTP user-agent strings across its scanning and exploitation
+           routines". Matching any single rotated User-Agent is low-confidence
+           (README provenance), so this keys on the BEHAVIOUR - UA rotation plus
+           broad path sweeping from one source - which a normal browser is not.
+           Companion to splunk-cloud-identity-velocity.spl (same thresholds).
+Notes    : - Adjust index= and the sourcetype list to your web telemetry.
+           - coalesce() maps common field names; keep the one your logs use.
+           - FP: NAT egress, SSO brokers, CDNs, synthetic monitors, vuln
+             scanners you run. Exclude known egress IPs with a lookup.
+============================================================================= ```
+index=web (sourcetype=access_combined OR sourcetype=nginx:plus:kv OR sourcetype=suricata:http OR sourcetype=aws:elb:accesslogs)
+| eval dest=coalesce('http_host', dest, host)
+| eval uri_path=coalesce(uri_path, 'url', uri)
+| eval http_user_agent=coalesce(http_user_agent, 'useragent', 'user_agent')
+| bin _time span=5m
+| stats count as requests
+        dc(http_user_agent) as user_agents
+        dc(uri_path) as paths
+        dc(status) as status_codes
+        values(http_user_agent) as user_agent_samples
+        by _time src dest
+| where requests > 50 AND user_agents > 3 AND paths > 20
+| eval ua_per_request=round(user_agents/requests, 3)
+| sort - requests
+| table _time src dest requests user_agents paths status_codes ua_per_request user_agent_samples
