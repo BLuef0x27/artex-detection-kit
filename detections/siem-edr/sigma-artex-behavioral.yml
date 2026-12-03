@@ -108,3 +108,71 @@ falsepositives:
   - Authorized internal ARTEX assessments
   - Unrelated software whose User-Agent happens to contain one of these substrings
 level: medium
+---
+title: Server or App Host Fetching Offensive Tooling (ARTEX Post-Exploitation Staging)
+id: dbae5388-32b1-45cb-80cb-789783b6f106
+status: experimental
+description: |
+  Detects a process whose command line both invokes a download or package
+  installer and names an offensive security tool. After an autonomous AI agent
+  turns a web vulnerability into command execution, it tends to stage additional
+  tooling onto the compromised host at machine speed (ingress tool transfer),
+  rather than work with what is already present. This is behavioral and
+  provider-agnostic: it fires on the staging action, not on any ARTEX marker.
+  Provenance note: SOCFortress reports "dynamic tool fetch" by ARTEX worker
+  agents, but ARTEX's own Dockerfile pre-installs its scanners, so for ARTEX
+  itself this chain is most likely on the target host during post-exploitation,
+  and on forks that pull tools at runtime. See the README provenance table.
+references:
+  - https://github.com/BLuef0x27/artex-detection-kit
+author: artex-detection-kit contributors
+date: 2026-12-03
+tags:
+  - attack.command-and-control
+  - attack.t1105
+  - attack.resource-development
+  - attack.t1588.002
+logsource:
+  category: process_creation
+detection:
+  selection_fetch:
+    CommandLine|contains:
+      - 'pip install'
+      - 'pip3 install'
+      - 'go install'
+      - 'git clone'
+      - 'curl '
+      - 'wget '
+      - 'Invoke-WebRequest'
+      - 'iwr '
+      - 'DownloadString'
+      - 'DownloadFile'
+      - 'certutil -urlcache'
+      - 'certutil.exe -urlcache'
+      - 'bitsadmin /transfer'
+  selection_tool:
+    CommandLine|contains:
+      - 'nuclei'
+      - 'httpx'
+      - 'ffuf'
+      - 'subfinder'
+      - 'katana'
+      - 'naabu'
+      - 'masscan'
+      - 'sqlmap'
+      - 'bbot'
+      - 'projectdiscovery'
+      - 'nuclei-templates'
+      - 'interactsh'
+      - 'netexec'
+      - 'crackmapexec'
+      - 'impacket'
+      - 'bloodhound'
+      - 'responder'
+      - 'enum4linux'
+  condition: selection_fetch and selection_tool
+falsepositives:
+  - Security teams staging authorized assessment tooling (allow-list the host and operator)
+  - CI runners and golden-image pipelines that build security or pentest containers
+  - Developers installing a named package for unrelated reasons (scope to server and DMZ hosts)
+level: high

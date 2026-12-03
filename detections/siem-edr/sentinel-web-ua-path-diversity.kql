@@ -1,0 +1,28 @@
+// ============================================================================
+// ARTEX Detection Kit - Sentinel/Defender: user-agent + path diversity
+// Source table: adapt to your web telemetry (W3CIISLog, AGWAccessLogs,
+// CommonSecurityLog for a WAF, or a custom web-access table).
+// Save as an Analytics rule: run every 5m, lookup 1h, after a 7-30d baseline.
+// ----------------------------------------------------------------------------
+// Keys on BEHAVIOUR, not on any rotated User-Agent value (those are low-
+// confidence; see the README provenance table): one client hitting one site
+// with many distinct user-agents AND many distinct paths in a short window is
+// automated, UA-rotating recon - the pattern SOCFortress attributes to ARTEX.
+// Thresholds mirror the kit's velocity detection (requests > 50, UA > 3).
+// ============================================================================
+let window = 5m;
+let min_requests = 50;
+let min_user_agents = 3;
+let min_paths = 20;
+W3CIISLog
+| extend ua = csUserAgent, path = csUriStem, src = cIP, dest = sSiteName, status = scStatus
+| summarize
+    requests = count(),
+    user_agents = dcount(ua),
+    paths = dcount(path),
+    status_codes = dcount(status),
+    user_agent_samples = make_set(ua, 15)
+    by bin(TimeGenerated, window), src, dest
+| where requests > min_requests and user_agents > min_user_agents and paths > min_paths
+| extend ua_per_request = round(todouble(user_agents) / todouble(requests), 3)
+| order by requests desc
