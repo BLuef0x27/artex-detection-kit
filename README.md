@@ -61,7 +61,7 @@ dashboards/
   sentinel/artex-detection-workbook.json Sentinel workbook (import via Advanced editor)
   splunk/artex_detection_overview.xml    Splunk Simple XML dashboard
   splunk/props.conf                      artex:honeypot sourcetype
-.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard and honeypot checks
+.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, Suricata -T and ModSecurity load checks
 ```
 
 ## Indicator provenance
@@ -79,7 +79,8 @@ Host- and console-side indicators that identify an ARTEX *deployment* (console c
 | User-Agent is operator-configurable, empty by default | Verified in ARTEX source (`egress` package) | Why UA rules are low-confidence |
 | `artex` substring in User-Agent / command line | Reported | Common in operator-chosen UAs and custom tooling |
 | `norma/0.4` WebFetch UA | **Dependency-bound** (norma `v0.4.10`, `go.mod`) | Emitted by the norma library, not the ARTEX repo; moves when the dep bumps. AhnLab reports it in live traffic |
-| `artex-enrich/1.0` enrichment-prober UA | **Not in current source** | The prober sets no custom UA by default; likely fork- or version-specific. See [ARTEX-IOCs.md](detections/ARTEX-IOCs.md) |
+| `artex-enrich/1.0` enrichment-prober UA | **Confirmed in live traffic (AhnLab); in the RuoJi6 baseline** | At `enrich/enrich.go:229–239` in the `RuoJi6/ARTEX` baseline per the vastzero/OSINT-Team analysis; **AhnLab confirms it in live traffic**. Absent from the `Autumn-27` tree originally checked (tree/version drift). Caught by Suricata 9001001. See [ARTEX-IOCs.md](detections/ARTEX-IOCs.md) |
+| Fork-specific indicators (`Mozilla/5.0 (ARTEX)` webshell UA, `artex_gate` cookie, `artex-enc-v1`/`artex-mac-v1` webshell KDF labels, `ARTEXLDPATHv1` LD_PRELOAD magic, `opencode/latest/2.1.1/cli` + opencode impersonation headers, `scopeweaver-selfupdate`) | **Fork source-read (vastzero/OSINT-Team, Nov 2026)** | Full tables, sides and file:line refs, plus honeypot-evasion, anti-forensics and campaign/attribution context, in [ARTEX-IOCs.md](detections/ARTEX-IOCs.md). Suricata 9001001/9001006/9001007 |
 | `Rex_Enrich`, `infra-hunt`, `verify-911-probe` | **Reported, not verified in source** | Attributed to forks and specific deployments. Validate against your own telemetry before blocking |
 | `artx`, `webhook.site`, `csai-` markers | **Reported, not verified in source** | `webhook.site` is a generic out-of-band testing service used by many tools |
 | User-Agent / source-IP rotation within one scan | **Reported** (SOCFortress, Nov 2026) | Caught behaviorally by the UA + path-diversity rules, which ignore the UA *values*; no reliable string to match |
@@ -183,7 +184,7 @@ Import `dashboards/sentinel/artex-detection-workbook.json` (Sentinel → Workboo
 
 ## Validation and testing
 
-CI (`.github/workflows/validate.yml`) runs `yamllint`, `yaml.safe_load_all` on every YAML file, Sigma required-field and UUID checks, JSONL parsing, `terraform fmt -check` + `terraform validate`, the honeypot test suite, a Docker build plus a live smoke test of the honeypot container, and dashboard parsing with a check that dashboard thresholds match the detection rules.
+CI (`.github/workflows/validate.yml`) runs `yamllint`, `yaml.safe_load_all` on every YAML file, Sigma required-field and UUID checks, JSONL parsing, `terraform fmt -check` + `terraform validate`, the honeypot test suite, a Docker build plus a live smoke test of the honeypot container, dashboard parsing with a check that dashboard thresholds match the detection rules, and a WAF/IDS load test that runs `suricata -T` on the rules in the official Suricata container and parses `modsecurity-artex.conf` with Apache `mod_security2` (`apache2ctl -t`).
 
 Run the same checks locally:
 

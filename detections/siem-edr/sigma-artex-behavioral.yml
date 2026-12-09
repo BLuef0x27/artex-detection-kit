@@ -99,10 +99,12 @@ detection:
   selection:
     cs-user-agent|contains:
       - 'artex'
+      - 'ARTEX'
       - 'Norma/0.4'
       - 'Rex_Enrich'
       - 'infra-hunt'
       - 'verify-911-probe'
+      - 'scopeweaver-selfupdate'
   condition: selection
 falsepositives:
   - Authorized internal ARTEX assessments

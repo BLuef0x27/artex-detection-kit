@@ -13,9 +13,9 @@ jobs:
     name: YAML and JSONL syntax
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -84,7 +84,7 @@ jobs:
     name: Dashboards parse and match detection thresholds
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Parse dashboards and check thresholds
         run: |
@@ -120,9 +120,9 @@ jobs:
     name: Honeypot tests and container smoke test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
@@ -173,7 +173,7 @@ jobs:
       run:
         working-directory: deception/canaries/terraform
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -187,3 +187,30 @@ jobs:
 
       - name: terraform validate
         run: terraform validate
+
+  waf-ids:
+    name: WAF/IDS rule load tests (Suricata + ModSecurity)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Suricata -T (load each ruleset exclusively)
+        run: |
+          set -euo pipefail
+          for f in detections/waf-ids/suricata-*.rules; do
+            echo "== suricata -T $f =="
+            docker run --rm --entrypoint suricata -v "$PWD:/w:ro" jasonish/suricata:latest \
+              -T -S "/w/$f" -c /etc/suricata/suricata.yaml -l /tmp
+          done
+
+      - name: ModSecurity rule load test (Apache mod_security2, apache2ctl -t)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y apache2 libapache2-mod-security2
+          sudo a2enmod security2
+          # Base engine config, then our ruleset - Debian's security2.conf does
+          # "IncludeOptional /etc/modsecurity/*.conf", so both are loaded and parsed by -t.
+          sudo cp /etc/modsecurity/modsecurity.conf-recommended /etc/modsecurity/modsecurity.conf
+          sudo cp detections/waf-ids/modsecurity-artex.conf /etc/modsecurity/artex-kit.conf
+          sudo apache2ctl -t

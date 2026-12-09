@@ -1,13 +1,13 @@
 # =============================================================================
 # ARTEX Detection Kit - Suricata IDS/IPS rules
-# SID range : 9001001 - 9001006 (local range; renumber if it collides)
+# SID range : 9001001 - 9001007 (local range; renumber if it collides)
 # Requires  : Suricata 6.0+ (sticky buffers http.user_agent / http.uri / http.header)
 # Test      : suricata -T -S detections/waf-ids/suricata-artex.rules -c /etc/suricata/suricata.yaml
 # To block instead of alert in IPS mode, change "alert" to "drop".
 # =============================================================================
 
 # 9001001 - User-Agents reported for ARTEX and forks (operator-configurable; see README provenance)
-alert http $EXTERNAL_NET any -> $HOME_NET any (msg:"ARTEX-KIT Reported ARTEX or fork User-Agent"; flow:established,to_server; http.user_agent; pcre:"/(?:artex|Norma\/0\.4|Rex_Enrich|infra-hunt|verify-911-probe)/i"; classtype:web-application-attack; sid:9001001; rev:1; metadata:created_at 2026_11_30, attack_target Web_Server, mitre_technique_id T1595;)
+alert http $EXTERNAL_NET any -> $HOME_NET any (msg:"ARTEX-KIT Reported ARTEX or fork User-Agent"; flow:established,to_server; http.user_agent; pcre:"/(?:artex|Norma\/0\.4|Rex_Enrich|infra-hunt|verify-911-probe|scopeweaver-selfupdate)/i"; classtype:web-application-attack; sid:9001001; rev:2; metadata:created_at 2026_11_30, attack_target Web_Server, mitre_technique_id T1595;)
 
 # 9001002 - Unsigned JWT (alg:none) presented to the application: SSO / auth bypass probe.
 # eyJhbGciOiJub25l = base64url('{"alg":"none'), eyJhbGciOiAibm9uZS = base64url('{"alg": "none')
@@ -36,3 +36,9 @@ alert http $HOME_NET any -> $EXTERNAL_NET any (msg:"ARTEX-KIT Server segment fet
 # non-default port. See detections/ARTEX-IOCs.md for host-side artifacts.
 # FP note: your own authorized ARTEX assessment console will also match - allow-list it.
 alert http any any -> any any (msg:"ARTEX-KIT ARTEX or fork console auth cookie artex_token"; flow:established,to_server; http.cookie; content:"artex_token"; nocase; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001006; rev:1; metadata:created_at 2026_12_03, attack_target Any, mitre_technique_id T1071.001;)
+
+# 9001007 - artex-ymh fork console cookie (artex_gate) seen on the wire.
+# Same intent as 9001006 (artex_token) but for the panda0x123/artex-ymh fork, which uses a
+# second console cookie name alongside artex_token. See detections/ARTEX-IOCs.md (fork indicators).
+# FP note: your own authorized ARTEX assessment console will also match - allow-list it.
+alert http any any -> any any (msg:"ARTEX-KIT artex-ymh fork console cookie artex_gate"; flow:established,to_server; http.cookie; content:"artex_gate"; nocase; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001007; rev:1; metadata:created_at 2026_12_09, attack_target Any, mitre_technique_id T1071.001;)
