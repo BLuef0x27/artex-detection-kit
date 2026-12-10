@@ -52,6 +52,23 @@ carry the underlying Go client UA (`Go-http-client/1.1`), not an ARTEX string.
 | `norma/0.4` (WebFetch UA) | **Dependency-bound, plausible** | ARTEX pins `github.com/Autumn-27/norma v0.4.10` (`go.mod`, replaced by `BaaRai/Norma`). The `norma/0.x` UA is emitted by the norma library's WebFetch tool, not the ARTEX repo, and moves when that dependency bumps. AhnLab reports it in live traffic. |
 | `artex-enrich/1.0` (enrichment-prober UA) | **Confirmed in live traffic (AhnLab); present in the RuoJi6 baseline** | Set at `enrich/enrich.go:229–239` in the `RuoJi6/ARTEX` reference baseline per the vastzero/OSINT-Team analysis [17], and **independently confirmed in live traffic by AhnLab ASEC [4]**. It was *not* present in `enrich/enrich.go` in the `Autumn-27` tree we originally checked — tree/version drift, so confirm against the build you are chasing. Already caught on the wire by Suricata **9001001** (the `artex` alternation). |
 
+**`artex-*` operational User-Agents (newly reported, Corelight [24] citing Datadog AWS
+telemetry).** A family of ARTEX operational UAs seen in cloud activity:
+`artex-audit/1.0`, `artex-pentest/1.0`, `artex-readonly/1.0`, `artex-spawn/1`,
+`artex-verify/1.0`, `ARTEX-worker/1.0`, plus `ARTeX-authorized-pentest`, `artex-selfupdate`
+(the self-updater) and the canary string `artex-i21861-canary`. **Confidence: medium** — seen
+in AWS telemetry with no vendor fidelity rating, and trivially changed: Microsoft [23] states
+operators "can and do vary … user agent string" to evade static rules. Treat these as **hunt
+leads, not blocks**. The durable move is a **case-insensitive substring hunt for `artex`** in
+any User-Agent (Corelight's `/artex/i`; SentinelOne recommends alerting on `(?i)artex`) —
+which Suricata **9001001** already does (`artex`, nocase).
+
+**Do not mislabel adjacent frameworks as ARTEX.** Corelight [24] lists these alongside ARTEX,
+but they are *other* agentic offensive tools — attribute them correctly: **HexStrike-AI**
+(`Mozilla/5.0 (Compatible Exploit)`, `HexStrike-HTTP-Framework/1.0`,
+`HexStrike-BrowserAgent/1.0`), **CyberStrikeAI** (`CyberStrikeAI/…`,
+`CyberStrikeAI-WebShell/1.0`) and **PentAGI** (`PentAGI/1.0`).
+
 ## Enrichment-prober fingerprint (the strongest *inbound* signal)
 
 The enrichment prober is the component that actually touches **your** servers during ARTEX
@@ -134,6 +151,51 @@ burst of ~40 fetches from one source followed by silence as possible decoy-aware
 A community tracker of **47 ARTEX forks/mirrors** (stars, version, last push) is maintained at
 `artex.sh` — useful for keeping this table current after the original repo was deleted.
 
+## Newly confirmed host and behavioral indicators (Microsoft / Corelight / artex-global, Nov–Dec 2026)
+
+A later pass verified the following against three primary sources: **Microsoft Threat
+Intelligence [23]**, **Corelight Labs [24]** and the **`jiwoochris/artex-global` defender
+repo [25]**. They supplement — not replace — the source-read rows above.
+
+### Console / persistence (host — Corelight [24], rated high fidelity)
+
+| Indicator | Value | Notes |
+|---|---|---|
+| Console-probe files | `artex-probe-*` (five-digit, roughly incrementing suffix; regex `^artex-probe-`) | High fidelity. |
+| Persistence accounts | `ArtexProbe` accounts (often incrementing numbers, plaintext passwords) | Created for persistence. |
+| Fixed console-login user | `ARTEX` (username in `POST /api/auth/login`) | The console's built-in login identity. |
+| Self-update archive name | `^artex-\d+\.\d+\.\d+-(linux\|darwin\|windows)-(amd64\|arm64)\.zip$` | Fetched by the self-updater (UA `artex-selfupdate`). |
+
+### Built-in recording MITM proxy (host — artex-global [25] + Corelight [24])
+
+ARTEX records target traffic through a built-in MITM proxy, which leaves durable host tells:
+
+- Default server listen port **`:8787`**; recording proxy **`127.0.0.1:8788`**.
+- CA file **`mitmproxy-ca-cert.pem`**; a subprocess carrying **both** an injected `HTTP_PROXY`
+  (or proxy-CA-path) env var **and** a mitmproxy CA-trust var is a specific tell.
+- Corelight [24] independently flags TLS certificates **re-signed by ARTEX's recording proxy**.
+
+### Additional PostgreSQL tables and audit marker (host — artex-global [25])
+
+Alongside `exploration_nodes` (above), the schema carries `assets`, `companies`, `activity`
+and an `agent_prompts` seed. The guard/audit log also stamps the marker
+**`【ARTEX 平台管控·非目标防御】`** — a useful log-hunt string, in the same family as the
+`<!-- ARTEX_WORKER_CHAT:` / `[投放]` / `[清理]` markers above.
+
+### Behavioral (Microsoft Threat Intelligence [23], verbatim)
+
+Microsoft states **"the most reliable and durable signal of ARTEX activity is behavioral."**
+Confirmed observations (not fixed thresholds — Microsoft gives no single magic number):
+
+- One **Storm-0940** campaign: **151,000+ failed sign-ins, peaking ~2,900 failures/minute**;
+  ARTEX agents **added credentials to applications**, and an application **assigned itself the
+  Global Administrator role**.
+- ARTEX agents used **curl + netcat to download RATs**, and **curl with rotating `webhook.site`
+  URLs** to deliver scripts and exfiltrate command output — a cheap, durable egress hunt.
+- ARTEX sends **hundreds of requests** to learn allowed paths; traffic bursts at intervals
+  indicate automation. Microsoft gives **no** fixed path/error count in the text verified here,
+  so this kit does **not** assert one — tune path-breadth/error-rate rules to your own baseline.
+
 ## Anti-forensics: what "cleanup" does and does NOT remove
 
 The `artex-ld` fork's `trace_cleaner` agent, and the upstream `[投放]`/`[清理]` (delivery /
@@ -166,6 +228,7 @@ in places, so verify before relying on it. These are **not** detection strings.
 | **Onyx Sleet / Pearl Sleet** (Microsoft, via Wiz [8]) | DPRK; ARTEX use from late Oct 2026. |
 | **Crafty Falcon** (CERT-In, via Brandefense [13]) | ARTEX + CyberStrikeAI / PentAGI / Cairn vs Indian BFSI. |
 | **REAPER** (AhnLab ASEC [5]) | Magento / Adobe Commerce via CVE-2026-75650; IRC C2 channel `#mg_master`. |
+| **Salt Typhoon, Storm-3358, Crystal Typhoon** (Microsoft [23]) | Directly verified against Microsoft's post: its full verbatim list of actors "integrating ARTEX into their tooling" is Storm-0940, Storm-3358, Onyx Sleet, Pearl Sleet, Crystal Typhoon, Salt Typhoon. |
 
 Named victims include Shinhan Bank, KB Kookmin Bank, Hana Bank [1], ~20 Japanese companies
 [3], and 67,000+ individuals [16].
@@ -192,6 +255,22 @@ claim here):
   *Medium*, Nov 2026 — <https://socfortress.medium.com/artex-agentic-ai-offensive-framework-analysis-defense-strategies-c3f2d01415b6>.
   Defensive guidance (exposure reduction, egress control, rate-limiting, deception) that
   corroborates this kit's layers; contains no new atomic IOCs.
+
+**Additional primary sources (Nov–Dec 2026 verification pass)** — the "newly confirmed" and
+`artex-*` UA additions above were each read against these, not taken from secondary summaries:
+
+- [23] Microsoft Threat Intelligence, "What defenders need to know about ARTEX, the agentic
+  AI framework threat actors abuse," 2026-11-25 — <https://www.microsoft.com/en-us/security/blog/2026/11/25/what-defenders-need-to-know-artex-agentic-ai-framework-threat-actors-abuse/>.
+  Behavioral-signal emphasis, the verbatim threat-actor list, Storm-0940 sign-in figures, and
+  the "operators vary IP/User-Agent" caveat.
+- [24] Corelight Labs, "Detecting and Hunting ARTEX with Corelight," 2026-11-24 (updated
+  2026-12-01) — <https://corelight.com/blog/detecting-and-hunting-artex-with-corelight>. The
+  `artex-*` UA family (per Datadog), the `(?i)artex` catch-all, `artex-probe-*` / `ArtexProbe`
+  (high fidelity), recording-proxy TLS re-signing, and the HexStrike / CyberStrikeAI / PentAGI
+  disambiguation.
+- [25] `jiwoochris/artex-global` — third-party defender detections (Sigma + Suricata +
+  host-triage) — <https://github.com/jiwoochris/artex-global>. Recording-proxy ports/CA,
+  additional schema tables, and the guard/audit marker.
 
 **Vendor / threat-intel reporting** (bracket numbers as cited by the vastzero analysis;
 publisher domains are those it listed — follow each to the publisher's own permalink):
