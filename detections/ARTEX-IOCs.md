@@ -196,6 +196,31 @@ Confirmed observations (not fixed thresholds — Microsoft gives no single magic
   indicate automation. Microsoft gives **no** fixed path/error count in the text verified here,
   so this kit does **not** assert one — tune path-breadth/error-rate rules to your own baseline.
 
+### Cloud control-plane permission probing (SOC Prime [26] — secondary, low confidence)
+
+> **Provenance caveat.** This is a **secondary** observation. SOC Prime lists it with **no
+> upstream citation**, gives **no** cloud operation or log-table names, and does **not** tie it
+> to ARTEX specifically (as opposed to agentic offensive frameworks in general) or to a named
+> actor. Microsoft [23] does not state it. Treat it as a **behavioral hunt lead — not a match
+> string, and not an ARTEX attribution.**
+
+Agentic frameworks commonly test for write/permission access **without changing state**, which
+leaves a "probe-then-revert / no-op" shape in cloud control-plane logs:
+
+- **Azure:** a **write-then-delete of a throwaway blob** — a create of a short-lived object
+  immediately followed by a delete of that same object, to confirm write permission. Hunt
+  Storage diagnostic logs / `AzureActivity` for a create and delete of the **same blob within
+  seconds**, from **one principal**, with no intervening read or use. (The source names no
+  operation; map to your own `StorageBlobLogs` `OperationName` values, e.g. `PutBlob` →
+  `DeleteBlob`.)
+- **AWS (paired by the same source):** EC2 API calls with **`--dry-run`** that test IAM
+  permissions without performing the action. These surface in CloudTrail as dry-run attempts
+  (a successful permission check returns `errorCode` `Client.DryRunOperation`).
+
+Both are **noisy on their own** — legitimate IaC and permission-check tooling do the same — so
+they are only useful when **correlated with other ARTEX signals** above (the `artex-*` UA
+family, rapid request bursts, the enrichment-prober fingerprint). Do not alert on them alone.
+
 ## Anti-forensics: what "cleanup" does and does NOT remove
 
 The `artex-ld` fork's `trace_cleaner` agent, and the upstream `[投放]`/`[清理]` (delivery /
@@ -271,6 +296,11 @@ claim here):
 - [25] `jiwoochris/artex-global` — third-party defender detections (Sigma + Suricata +
   host-triage) — <https://github.com/jiwoochris/artex-global>. Recording-proxy ports/CA,
   additional schema tables, and the guard/audit marker.
+- [26] SOC Prime, "ARTEX Detection: Hunting Agentic AI Attack Activity," 2026-11-17 —
+  <https://socprime.com/blog/artex-detection-hunting-the-ai-pentest-framework-turned-attack-platform/>.
+  **Secondary** (detection vendor). Source of the cloud control-plane permission-probing hunt
+  lead only; the claim is **uncited upstream** and not ARTEX-specific — see the caveat on that
+  section. Its ready-to-deploy Sigma/AI rules sit behind SOC Prime's platform and were not read.
 
 **Vendor / threat-intel reporting** (bracket numbers as cited by the vastzero analysis;
 publisher domains are those it listed — follow each to the publisher's own permalink):
