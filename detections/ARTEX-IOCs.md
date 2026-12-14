@@ -147,6 +147,7 @@ burst of ~40 fetches from one source followed by silence as possible decoy-aware
 | `IcebergN2026/artex-ld` [20] | `trace_cleaner` anti-forensics agent (prompt-level); lowercase `artex` guard marker | See the anti-forensics note below. |
 | `Xiao1an/ARTEX-God` [22] | Prompt-only IoT/MQTT/satellite skills; FOFA import | Zero compiled offensive code. |
 | `jaykwok/ARTEX` | Removes `.gov` / `.edu` blacklists and safety guards | Raises risk to government/education targets. |
+| `markmini1234/ARTEX-Ultra` [28] | Built on `jiwoochris/artex-global`; `go.mod` module path still `github.com/Autumn-27/artex`; container `ghcr.io/jiwoochris/artex-global` and the in-app self-update still resolve to the `jiwoochris` namespace (until Ultra cuts a release); adds env `ARTEX_SETUP_TOKEN` / `ARTEX_ADMIN_PASSWORD`, path `data/secrets/secret.key` (0600), `sec_*` DB tables, endpoint `POST /api/v1/security/taxii/discover` | Keeps `ARTEX_PG_DSN`, db `artex`, ports 8787/8788 and the `[auth] Setup token:` log line — **caught by existing rows**. README is **self-described defensive/research edition** (AGPL-3.0, Korean-law notices): track as a **provenance reference, not an attribution**. |
 
 A community tracker of **47 ARTEX forks/mirrors** (stars, version, last push) is maintained at
 `artex.sh` — useful for keeping this table current after the original repo was deleted.
@@ -220,6 +221,30 @@ leaves a "probe-then-revert / no-op" shape in cloud control-plane logs:
 Both are **noisy on their own** — legitimate IaC and permission-check tooling do the same — so
 they are only useful when **correlated with other ARTEX signals** above (the `artex-*` UA
 family, rapid request bursts, the enrichment-prober fingerprint). Do not alert on them alone.
+
+## Console favicon fingerprint (cross-fork console identification — ReversingLabs [27])
+
+ReversingLabs (2026-11-18) found that **every ARTEX fork's web console serves the same
+favicon** — a 15,086-byte BMP embedded via Go `embed` (Next.js asset `favicon.1uboyqwm7-s27`)
+— so a favicon-hash pivot finds consoles regardless of fork rebranding, UA spoofing or TLS.
+The pivot surfaced **~969 live consoles**.
+
+| Indicator | Value | Use |
+|---|---|---|
+| Console favicon mmh3 (`http.favicon.hash`) | `-576220750` | Internet-exposure hunt: Shodan `http.favicon.hash:-576220750`, Censys equivalent. |
+| Console favicon sha256 | `8b567c0244f2dbee787165aea9c4ddabaaafb0fdb3b29899ac898c60a589856b` | Match the served favicon on a host you are triaging. |
+| **Exception — AntiFox** | mmh3 `-1356779733` / `-397770841` (its own raw-PNG icons) | AntiFox re-themes the icon; pivot on these for that fork. |
+
+**Scope/caveat:** this identifies an exposed **ARTEX console** (operator side), not an inbound
+attack on your app — pair it with the enrichment-prober fingerprint and behavioral signals for
+the inbound view. Verify the live favicon before acting; a fork can re-theme the icon (AntiFox
+already has).
+
+**Shared build-level core (ReversingLabs [27]):** all analyzed forks import
+`github.com/projectdiscovery/blackrock` (a masscan-style address-permutation cipher) plus the
+common `github.com/Autumn-27/norma` agent core — both confirmed in ARTEX-Ultra's `go.mod` too.
+These are **build/SBOM-level** tells for triaging a captured binary or repo, **not** network
+match strings.
 
 ## Anti-forensics: what "cleanup" does and does NOT remove
 
@@ -301,6 +326,10 @@ claim here):
   **Secondary** (detection vendor). Source of the cloud control-plane permission-probing hunt
   lead only; the claim is **uncited upstream** and not ARTEX-specific — see the caveat on that
   section. Its ready-to-deploy Sigma/AI rules sit behind SOC Prime's platform and were not read.
+- [27] ReversingLabs, "Threat Researcher's Notebook: Detection Strategies for ARTEX and Related
+  Forks," 2026-11-18 — <https://www.reversinglabs.com/blog/threat-researchers-notebook-detection-strategies-for-artex-and-related-forks>.
+  The cross-fork console-favicon fingerprint (mmh3 `-576220750` / sha256, with the AntiFox
+  exception) and the shared `projectdiscovery/blackrock` + `Autumn-27/norma` build-level imports.
 
 **Vendor / threat-intel reporting** (bracket numbers as cited by the vastzero analysis;
 publisher domains are those it listed — follow each to the publisher's own permalink):
@@ -324,6 +353,10 @@ publisher domains are those it listed — follow each to the publisher's own per
 - [20] `IcebergN2026/artex-ld` — anti-forensics (`trace_cleaner`) — <https://github.com/IcebergN2026/artex-ld>
 - [21] `cskwork/scopeweaver` — <https://github.com/cskwork/scopeweaver>
 - [22] `Xiao1an/ARTEX-God` — <https://github.com/Xiao1an/ARTEX-God>
+- [28] `markmini1234/ARTEX-Ultra` — derivative of `jiwoochris/artex-global` (self-described
+  defensive/research edition, AGPL-3.0) — <https://github.com/markmini1234/ARTEX-Ultra>. Read
+  2026-12-14: keeps the core console indicators; provenance survives in the container image and
+  self-update namespace.
 - `jaykwok/ARTEX` (removes `.gov`/`.edu` blacklists) — <https://github.com/jaykwok/ARTEX>
 - Community fork tracker (47 forks/mirrors) — <https://www.artex.sh>
 
