@@ -222,6 +222,23 @@ Both are **noisy on their own** — legitimate IaC and permission-check tooling 
 they are only useful when **correlated with other ARTEX signals** above (the `artex-*` UA
 family, rapid request bursts, the enrichment-prober fingerprint). Do not alert on them alone.
 
+> **See also — community detections & a replay corpus (references, not sources; verify before
+> use).** For concrete, independently-built queries covering the cloud control-plane behaviours
+> Microsoft [23] attributes to ARTEX (Global Admin granted **outside PIM**, app secret/cert added,
+> VM Run Command, storage SAS/key listing), **ShanHolo's "ARTEX Detection Engineering" series
+> [29]** publishes KQL (Sentinel), ES|QL (Elastic) and Sigma triplets. That repo carries **no
+> license**, so it is a reference only — **nothing has been copied** here; its rules are also
+> *experimental* and tuned to one synthetic dataset, so re-baseline before deploying. (One
+> practical trap it flags: Entra audit **operation names carried a trailing space** in that
+> corpus — trim/normalize before matching.) The dataset, **"ARTEX vs Mizan Chain"
+> (AIR-DS-2026-001, Renzon Cruz) [30]**, is a ~401 GB multi-source capture
+> (Sentinel/Defender XDR/Entra/M365/ELK/Zeek+Suricata/PCAP/memory/disk/KAPE) of a single simulated
+> ARTEX intrusion ending in a **Global-Administrator tenant takeover** — useful for **replay-testing**
+> this kit's cloud and web rules. It is **CC BY-NC 4.0 (credit required, non-commercial)**, gated
+> behind a Hugging Face login, and **v1.0.0 ships unlabelled** (attack timeline and fired-alert
+> ground truth are slated for v1.2.0). Its disk/memory images contain **live attacker tooling and
+> web shells — handle only in an isolated environment.**
+
 ## Console favicon fingerprint (cross-fork console identification — ReversingLabs [27])
 
 ReversingLabs (2026-11-18) found that **every ARTEX fork's web console serves the same
@@ -330,6 +347,18 @@ claim here):
   Forks," 2026-11-18 — <https://www.reversinglabs.com/blog/threat-researchers-notebook-detection-strategies-for-artex-and-related-forks>.
   The cross-fork console-favicon fingerprint (mmh3 `-576220750` / sha256, with the AntiFox
   exception) and the shared `projectdiscovery/blackrock` + `Autumn-27/norma` build-level imports.
+- [29] ShanHolo, "ARTEX Detection Engineering" — community KQL (Sentinel) / ES|QL (Elastic) / Sigma
+  series, 4 of 8 parts published (web + Azure/Entra cloud) —
+  <https://github.com/ShanHolo/artex-detection-engineering>. **See-also, not a source, and carries
+  NO license** — nothing copied; rules are experimental and tuned to the Mizan Chain corpus [30],
+  so re-baseline before use.
+- [30] Renzon Cruz, "AIR-DS-2026-001: ARTEX vs Mizan Chain," *Agentic Incident Response*, 2026 —
+  <https://huggingface.co/datasets/r3nzsec/air-ds-2026-001-artex-mizan-chain>. ~401 GB multi-source
+  telemetry (Sentinel/Defender XDR/Entra/M365/ELK/Zeek+Suricata/PCAP/memory/disk/KAPE) of one
+  simulated ARTEX intrusion ending in Global-Administrator takeover — a replay-testing corpus for
+  the kit's rules. **CC BY-NC 4.0 (credit required, non-commercial; commercial use needs a separate
+  licence)**; Hugging Face login-gated; v1.0.0 is unlabelled; images contain live attacker tooling
+  — isolate.
 
 **Vendor / threat-intel reporting** (bracket numbers as cited by the vastzero analysis;
 publisher domains are those it listed — follow each to the publisher's own permalink):
