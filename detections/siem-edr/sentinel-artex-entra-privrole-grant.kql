@@ -9,15 +9,16 @@
 //            "ARTEX vs Mizan Chain" dataset (AIR-DS-2026-001 [30]) is one run
 //            that goes from the internet with no credentials to Global
 //            Administrator of the tenant. This surfaces a PRIVILEGED directory
-//            role being granted - highest fidelity when the actor is an
-//            application / service principal, which should essentially never
-//            grant itself a privileged role outside a break-glass procedure.
+//            role being granted. Microsoft [23] describes an application doing it
+//            to itself; in the Mizan Chain corpus it was a compromised admin user
+//            adding a staged account (helpdesk.temp) to Global Administrator
+//            PERMANENTLY, outside PIM - so both shapes are flagged.
 // Tuning   : Legitimate privileged-role grants happen (admin onboarding, PIM
-//            activation). Treat an app/SP actor, or a grant from an unexpected
-//            IP, as the priority. The exact role-assignment OperationName /
-//            ActivityDisplayName strings vary by tenant and change over time -
-//            this matches them loosely; CONFIRM yours up front with
-//            `AuditLogs | distinct OperationName, ActivityDisplayName` and tighten.
+//            activation). Priority, in order: a permanent "outside of PIM" grant
+//            (OutsidePIM below); an app/service-principal grantor; a grant to a
+//            freshly-created or low-tier account; or a grant from an unexpected IP.
+//            Operation strings and Category == "RoleManagement" are corpus-verified
+//            against [30]; confirm yours with `AuditLogs | distinct OperationName`.
 // =============================================================================
 let lookback = 7d;
 // Verified against the Microsoft Entra built-in roles reference (role template IDs).
@@ -36,20 +37,27 @@ let PrivRoleNames = dynamic([
 AuditLogs
 | where TimeGenerated > ago(lookback)
 | where Result == "success"
-// Role-assignment operations - matched loosely (see Tuning), covers eligible (PIM) too.
-| where OperationName has "member to role" or ActivityDisplayName has "member to role"
+| where Category == "RoleManagement"
+// Role-assignment operations: "Add member to role", "Add member to role outside of PIM
+// (permanent)", "Add eligible member to role" - matched by the shared tokens.
+| where OperationName has "member" and OperationName has "role"
 | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName),
                           tostring(InitiatedBy.app.displayName))
 | extend ActorType = iff(isnotempty(tostring(InitiatedBy.app.displayName)),
                          "app/service-principal", "user")
 | extend ActorIp = tostring(InitiatedBy.user.ipAddress)
-// Match the privileged role by template GUID or display name anywhere in the record.
+| extend OutsidePIM = OperationName contains "outside of PIM"
+// Match the privileged role by template GUID or display name anywhere in the record
+// (corpus: TargetResources.modifiedProperties carries Role.TemplateId and Role.DisplayName).
 | extend RecordText = tostring(TargetResources)
 | where RecordText has_any (PrivRoleIds) or RecordText has_any (PrivRoleNames)
 | extend Target = tostring(TargetResources[0].userPrincipalName)
-| project TimeGenerated, Actor, ActorType, ActorIp,
-          OperationName, ActivityDisplayName, Target, CorrelationId
-| sort by TimeGenerated asc
-// Priority: ActorType == "app/service-principal" granting Global Administrator - the ARTEX
-// behavior Microsoft documented and the Mizan Chain end-state. Correlate the Actor/ActorIp
-// with hits from sentinel-artex-entra-spray.kql and sentinel-artex-entra-audit-probe.kql.
+| project TimeGenerated, Actor, ActorType, ActorIp, OutsidePIM,
+          OperationName, Target, CorrelationId
+| sort by OutsidePIM desc, TimeGenerated asc
+// Priority: OutsidePIM == true (a permanent privileged grant - the Mizan Chain end-state), or
+// ActorType == "app/service-principal" (the behavior Microsoft [23] documented). Correlate the
+// Actor/ActorIp with hits from sentinel-artex-entra-spray.kql and sentinel-artex-entra-audit-probe.kql.
+// Forward-looking: the corpus also carries an `agentType` field on InitiatedBy.user /
+// TargetResources (all "notAgentic" in this run, so not relied on here); where your tenant
+// populates it, agentType != "notAgentic" on a privileged grant is a strong agentic-actor signal.

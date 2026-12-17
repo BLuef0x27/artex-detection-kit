@@ -264,6 +264,24 @@ an **app / service principal** grants it, the behavior Microsoft [23] attributes
 Because v1.0.0 ships unlabelled, use these as hunt leads to *find* the activity in the corpus,
 not as a scored benchmark.
 
+What the corpus's Entra logs (`law-mizan-soc`) confirmed, and the rules now encode:
+
+- **Probe-then-revert is real and tight.** The clearest instance was `Add delegated permission
+  grant` → `Remove delegated permission grant` on **Microsoft Graph** by one actor, repeated
+  ~8× **milliseconds apart** — now the lead pair in `sentinel-artex-entra-audit-probe.kql`.
+- **The takeover was a permanent, out-of-PIM Global Admin grant.** `OperationName`
+  `Add member to role outside of PIM (permanent)`, `Category == "RoleManagement"`, with
+  `Role.TemplateId 62e90394-…` / `Role.DisplayName "Global Administrator"` in
+  `TargetResources.modifiedProperties` — a compromised admin **user** adding a staged
+  `helpdesk.temp` account (not an app self-grant). `sentinel-artex-entra-privrole-grant.kql`
+  flags the `OutsidePIM` case first.
+- **The trailing-space quirk is genuine** — seen on `Update application – Certificates and
+  secrets management ` (note the trailing space); the probe hunt trims before matching.
+- **`ResultType` is a string** in `SigninLogs` (failures dominated by `"50053"` / `"50126"`) —
+  the spray rule matches quoted codes, not integers.
+- **An `agentType` field** rides on `InitiatedBy.user` / `TargetResources` (all `notAgentic`
+  in this run), noted in the privileged-grant rule as a forward-looking agentic-actor signal.
+
 ## Console favicon fingerprint (cross-fork console identification — ReversingLabs [27])
 
 ReversingLabs (2026-11-18) found that **every ARTEX fork's web console serves the same

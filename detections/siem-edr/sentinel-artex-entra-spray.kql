@@ -19,10 +19,12 @@ let lookback = 1d;
 let window = 1h;            // sliding evaluation window
 let MinDistinctUsers = 20;  // distinct accounts targeted from one IP in `window`
 let MinFailures = 50;       // total failed attempts from that IP in `window`
-// Credential-failure result codes (Entra sign-in error codes):
+// Credential-failure result codes (Entra sign-in error codes). NOTE: ResultType is a
+// STRING in the SigninLogs table, so the codes are quoted - corpus-verified against the
+// "ARTEX vs Mizan Chain" SigninLogs, whose failures were dominated by "50053" and "50126".
 //   50126 invalid username or password | 50053 account locked (smart lockout)
 //   50055 expired password | 50057 account disabled | 50076 MFA required
-let FailureCodes = dynamic([50126, 50053, 50055, 50057, 50076]);
+let FailureCodes = dynamic(["50126", "50053", "50055", "50057", "50076"]);
 SigninLogs
 | where TimeGenerated > ago(lookback)
 | where ResultType in (FailureCodes)

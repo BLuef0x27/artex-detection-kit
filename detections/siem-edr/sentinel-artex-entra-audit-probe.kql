@@ -13,32 +13,40 @@
 // Tuning   : Legitimate automation (PIM activation/expiry, IaC apply/destroy,
 //            JIT tooling) also adds-then-removes - allow-list those service
 //            principals / app IDs by Actor. The IOC doc flags a real evasion:
-//            some Entra audit OperationName values have carried a TRAILING SPACE,
+//            some Entra audit OperationName values carry a TRAILING SPACE (corpus-
+//            confirmed on "Update application - Certificates and secrets management "),
 //            so match on a trimmed operation name (done below) rather than "==".
+// Corpus    : The operation strings below are verified against the "ARTEX vs Mizan
+//            Chain" AuditLogs [30], where the clearest probe-then-revert was an
+//            "Add delegated permission grant" -> "Remove delegated permission grant"
+//            pair on Microsoft Graph by one actor, repeated ~8x milliseconds apart.
 // =============================================================================
 let lookback = 1d;
 let pairWindow = 30m;   // max gap between the add and the matching remove
-// Privilege/credential/app operations whose add+remove pairing is suspicious.
-let AddVerbs = dynamic(["add member to role", "add eligible member to role",
-    "add app role assignment", "add owner", "add service principal credentials",
-    "add member to group", "consent to application"]);
-let RemoveVerbs = dynamic(["remove member from role", "remove eligible member from role",
-    "remove app role assignment", "remove owner", "remove service principal credentials",
-    "remove member from group"]);
+// Privilege/credential/app operations whose add+remove pairing is suspicious
+// (exact Entra OperationName values, lowercased; corpus-verified).
+let AddVerbs = dynamic(["add delegated permission grant", "add member to role",
+    "add member to role outside of pim (permanent)", "add app role assignment grant to user",
+    "add owner to application", "add owner to service principal", "add owner to group",
+    "add member to group", "consent to application", "add service principal credentials"]);
+let RemoveVerbs = dynamic(["remove delegated permission grant", "remove member from role",
+    "remove app role assignment", "remove owner from application",
+    "remove owner from service principal", "remove owner from group",
+    "remove member from group", "remove service principal credentials"]);
 let audit =
     AuditLogs
     | where TimeGenerated > ago(lookback)
     | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName),
                               tostring(InitiatedBy.app.displayName))
     | extend ActorIp = tostring(InitiatedBy.user.ipAddress)
-    // Trim trailing/leading whitespace - defeats the trailing-space operation-name trap.
+    // Trim leading/trailing whitespace - defeats the trailing-space operation-name trap.
     | extend Op = tolower(trim(@"\s+", tostring(OperationName)))
     | extend Target = tostring(TargetResources[0].displayName)
     | where Result == "success"
     | project TimeGenerated, Actor, ActorIp, Op, Target, Category, CorrelationId;
-let adds = audit | where Op has_any (AddVerbs)
+let adds = audit | where Op in (AddVerbs)
     | project AddTime = TimeGenerated, Actor, Target, AddOp = Op, ActorIp;
-let removes = audit | where Op has_any (RemoveVerbs)
+let removes = audit | where Op in (RemoveVerbs)
     | project RemoveTime = TimeGenerated, Actor, Target, RemoveOp = Op;
 adds
 | join kind=inner removes on Actor, Target
