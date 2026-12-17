@@ -1,0 +1,52 @@
+// =============================================================================
+// ARTEX Kit - Entra control-plane permission probing ("probe-then-revert")
+// Platform : Microsoft Sentinel. Table: AuditLogs (Microsoft Entra ID audit).
+// ATT&CK   : T1087 (Account Discovery), T1098 (Account Manipulation),
+//            T1526 (Cloud Service Discovery)
+// Purpose  : IDENTITY-PLANE hunt that operationalizes the cloud control-plane
+//            note in the IOC doc. An autonomous agent testing what it can do in
+//            a tenant leaves a no-op shape: it ADDS a privilege / object and then
+//            REMOVES it moments later (confirming access without leaving a
+//            standing change), and it repeats low-risk directory reads/writes in
+//            bursts. This hunts same-actor add+remove pairs on the same target
+//            within a short window. Behavioural - not an IOC list.
+// Tuning   : Legitimate automation (PIM activation/expiry, IaC apply/destroy,
+//            JIT tooling) also adds-then-removes - allow-list those service
+//            principals / app IDs by Actor. The IOC doc flags a real evasion:
+//            some Entra audit OperationName values have carried a TRAILING SPACE,
+//            so match on a trimmed operation name (done below) rather than "==".
+// =============================================================================
+let lookback = 1d;
+let pairWindow = 30m;   // max gap between the add and the matching remove
+// Privilege/credential/app operations whose add+remove pairing is suspicious.
+let AddVerbs = dynamic(["add member to role", "add eligible member to role",
+    "add app role assignment", "add owner", "add service principal credentials",
+    "add member to group", "consent to application"]);
+let RemoveVerbs = dynamic(["remove member from role", "remove eligible member from role",
+    "remove app role assignment", "remove owner", "remove service principal credentials",
+    "remove member from group"]);
+let audit =
+    AuditLogs
+    | where TimeGenerated > ago(lookback)
+    | extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName),
+                              tostring(InitiatedBy.app.displayName))
+    | extend ActorIp = tostring(InitiatedBy.user.ipAddress)
+    // Trim trailing/leading whitespace - defeats the trailing-space operation-name trap.
+    | extend Op = tolower(trim(@"\s+", tostring(OperationName)))
+    | extend Target = tostring(TargetResources[0].displayName)
+    | where Result == "success"
+    | project TimeGenerated, Actor, ActorIp, Op, Target, Category, CorrelationId;
+let adds = audit | where Op has_any (AddVerbs)
+    | project AddTime = TimeGenerated, Actor, Target, AddOp = Op, ActorIp;
+let removes = audit | where Op has_any (RemoveVerbs)
+    | project RemoveTime = TimeGenerated, Actor, Target, RemoveOp = Op;
+adds
+| join kind=inner removes on Actor, Target
+| where RemoveTime between (AddTime .. (AddTime + pairWindow))
+| project AddTime, RemoveTime,
+          SecondsHeld = datetime_diff("second", RemoveTime, AddTime),
+          Actor, ActorIp, Target, AddOp, RemoveOp
+| sort by AddTime asc
+// A short SecondsHeld (seconds to a few minutes) across several targets by one
+// actor is the probe-then-revert signature. Correlate the Actor with any spray
+// hit from sentinel-artex-entra-spray.kql.

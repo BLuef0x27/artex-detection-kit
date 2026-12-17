@@ -1,0 +1,46 @@
+// =============================================================================
+// ARTEX Kit - Entra ID password spray / high-volume sign-in failure burst
+// Platform : Microsoft Sentinel. Table: SigninLogs (interactive). Service and
+//            legacy-auth attempts also land in AADNonInteractiveUserSignInLogs -
+//            run the same shape there, since spray often prefers non-interactive.
+// ATT&CK   : T1110.003 (Brute Force: Password Spraying), T1078 (Valid Accounts)
+// Purpose  : IDENTITY-PLANE hunt for an autonomous offensive agent driving Entra
+//            credential attacks. ARTEX-class tooling (and the Storm-0940 activity
+//            the IOC doc records - 151,000+ failed sign-ins, peaking ~2,900/min)
+//            produces a distinctive shape: many DISTINCT target accounts failing
+//            with the same credential error from a SMALL set of source IPs in a
+//            short window - wide, not deep. This is a behaviour, not an IOC list.
+// Tuning   : Set the thresholds to your tenant's baseline. Known VPN / NAT egress
+//            and legitimate auth proxies are the usual false positives - allow-
+//            list those IPs. Pair with sentinel-artex-entra-audit-probe.kql: a
+//            successful spray is often followed by control-plane enumeration.
+// =============================================================================
+let lookback = 1d;
+let window = 1h;            // sliding evaluation window
+let MinDistinctUsers = 20;  // distinct accounts targeted from one IP in `window`
+let MinFailures = 50;       // total failed attempts from that IP in `window`
+// Credential-failure result codes (Entra sign-in error codes):
+//   50126 invalid username or password | 50053 account locked (smart lockout)
+//   50055 expired password | 50057 account disabled | 50076 MFA required
+let FailureCodes = dynamic([50126, 50053, 50055, 50057, 50076]);
+SigninLogs
+| where TimeGenerated > ago(lookback)
+| where ResultType in (FailureCodes)
+| summarize
+    DistinctUsers = dcount(UserPrincipalName),
+    Failures = count(),
+    SampleUsers = make_set(UserPrincipalName, 15),
+    ResultCodes = make_set(ResultType, 10),
+    Apps = make_set(AppDisplayName, 10),
+    ClientApps = make_set(ClientAppUsed, 10),
+    Countries = make_set(Location, 10),
+    FirstSeen = min(TimeGenerated),
+    LastSeen = max(TimeGenerated)
+    by IPAddress, bin(TimeGenerated, window)
+| where DistinctUsers >= MinDistinctUsers and Failures >= MinFailures
+| extend FailurePerUser = round(todouble(Failures) / DistinctUsers, 2)
+| project TimeGenerated, IPAddress, DistinctUsers, Failures, FailurePerUser,
+          ResultCodes, Apps, ClientApps, Countries, SampleUsers, FirstSeen, LastSeen
+| sort by DistinctUsers desc, Failures desc
+// Escalation check: for a spraying IP, look for any ResultType == 0 (success)
+// in SigninLogs within the same window - that account is likely compromised.

@@ -197,6 +197,12 @@ Confirmed observations (not fixed thresholds — Microsoft gives no single magic
   indicate automation. Microsoft gives **no** fixed path/error count in the text verified here,
   so this kit does **not** assert one — tune path-breadth/error-rate rules to your own baseline.
 
+The failed-sign-in burst above has a runnable Sentinel hunt:
+[`sentinel-artex-entra-spray.kql`](siem-edr/sentinel-artex-entra-spray.kql) flags many distinct
+target accounts failing (`ResultType` 50126 / 50053 / …) from few source IPs in a short window
+(`T1110.003`) — the Sentinel counterpart to the kit's Splunk `cloud-identity-velocity` rule.
+It is a behavioral shape, not a threshold Microsoft published.
+
 ### Cloud control-plane permission probing (SOC Prime [26] — secondary, low confidence)
 
 > **Provenance caveat.** This is a **secondary** observation. SOC Prime lists it with **no
@@ -217,6 +223,13 @@ leaves a "probe-then-revert / no-op" shape in cloud control-plane logs:
 - **AWS (paired by the same source):** EC2 API calls with **`--dry-run`** that test IAM
   permissions without performing the action. These surface in CloudTrail as dry-run attempts
   (a successful permission check returns `errorCode` `Client.DryRunOperation`).
+- **Entra (same no-op shape in identity):** a privilege or credential **added and then removed
+  by the same actor within minutes** — add-then-remove a role member, an app role assignment,
+  an owner, or service-principal credentials — confirms access without leaving a standing
+  change. [`sentinel-artex-entra-audit-probe.kql`](siem-edr/sentinel-artex-entra-audit-probe.kql)
+  pairs those `AuditLogs` operations per actor+target inside a short window and **trims the
+  trailing-space operation-name quirk** flagged below before matching. Noisy against PIM / IaC —
+  correlate, don't alert alone.
 
 Both are **noisy on their own** — legitimate IaC and permission-check tooling do the same — so
 they are only useful when **correlated with other ARTEX signals** above (the `artex-*` UA
