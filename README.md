@@ -48,6 +48,7 @@ detections/
     sentinel-web-ua-path-diversity.kql   Sentinel/Defender, web access logs (UA + path diversity)
     sentinel-artex-entra-spray.kql       Sentinel, Entra SigninLogs (password-spray burst; T1110.003)
     sentinel-artex-entra-audit-probe.kql Sentinel, Entra AuditLogs (probe-then-revert; T1098/T1526)
+    sentinel-artex-entra-privrole-grant.kql  Sentinel, Entra AuditLogs (privileged role granted; T1098.003)
     sigma-artex-behavioral.yml           Sigma collection: process_creation + webserver + tool-fetch
   waf-ids/
     suricata-artex.rules                 SIDs 9001001-9001006
@@ -94,7 +95,7 @@ If you can confirm or refute an indicator, please open an issue with sanitized e
 
 ### 1. SIEM / EDR
 
-**Microsoft Defender XDR / Sentinel.** Paste `sentinel-artex-process-tree.kql` into Advanced Hunting, run it over 7–30 days to baseline, then save it as a custom detection rule (frequency 1h, lookback 1d). `sentinel-web-ua-path-diversity.kql` is a separate analytics rule over web access logs; point it at your web table (`W3CIISLog`, App Gateway, WAF) and baseline it the same way. For the **identity plane**, `sentinel-artex-entra-spray.kql` (Entra `SigninLogs`) and `sentinel-artex-entra-audit-probe.kql` (Entra `AuditLogs`) run as separate analytics rules; set their thresholds and allow-list PIM/IaC service principals before enabling.
+**Microsoft Defender XDR / Sentinel.** Paste `sentinel-artex-process-tree.kql` into Advanced Hunting, run it over 7–30 days to baseline, then save it as a custom detection rule (frequency 1h, lookback 1d). `sentinel-web-ua-path-diversity.kql` is a separate analytics rule over web access logs; point it at your web table (`W3CIISLog`, App Gateway, WAF) and baseline it the same way. For the **identity plane**, `sentinel-artex-entra-spray.kql` (Entra `SigninLogs`), `sentinel-artex-entra-audit-probe.kql` and `sentinel-artex-entra-privrole-grant.kql` (Entra `AuditLogs`) run as separate analytics rules; set their thresholds and allow-list PIM/IaC service principals before enabling. Together they trace the agentic kill-chain — spray → permission-probe → self-granted Global Admin — you can replay-test against the "ARTEX vs Mizan Chain" dataset.
 
 **Splunk.** Change `index=aws` to your CloudTrail index and save `splunk-cloud-identity-velocity.spl` as a scheduled search (cron `*/5 * * * *`, time range `-10m`, trigger when results > 0). It needs the Splunk Add-on for AWS (`sourcetype=aws:cloudtrail`). `splunk-web-ua-path-diversity.spl` runs the same way over web access logs — set `index=web` and the sourcetype list to match your estate.
 

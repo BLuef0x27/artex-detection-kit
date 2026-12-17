@@ -252,6 +252,18 @@ family, rapid request bursts, the enrichment-prober fingerprint). Do not alert o
 > ground truth are slated for v1.2.0). Its disk/memory images contain **live attacker tooling and
 > web shells — handle only in an isolated environment.**
 
+**Replay-validate this kit's identity hunts against the Mizan Chain corpus [30].** That run is
+the full agentic kill-chain this kit's three Entra hunts are built for, stage by stage: the
+Entra sign-in attack → [`sentinel-artex-entra-spray.kql`](siem-edr/sentinel-artex-entra-spray.kql)
+(`T1110.003`); control-plane permission testing → [`sentinel-artex-entra-audit-probe.kql`](siem-edr/sentinel-artex-entra-audit-probe.kql)
+(`T1098`/`T1526`); and the end-state Global-Administrator takeover →
+[`sentinel-artex-entra-privrole-grant.kql`](siem-edr/sentinel-artex-entra-privrole-grant.kql)
+(`T1098.003`), which flags a privileged directory role (Global Administrator and four other
+privileged roles, matched by verified role-template GUID) being granted — highest fidelity when
+an **app / service principal** grants it, the behavior Microsoft [23] attributes to ARTEX.
+Because v1.0.0 ships unlabelled, use these as hunt leads to *find* the activity in the corpus,
+not as a scored benchmark.
+
 ## Console favicon fingerprint (cross-fork console identification — ReversingLabs [27])
 
 ReversingLabs (2026-11-18) found that **every ARTEX fork's web console serves the same

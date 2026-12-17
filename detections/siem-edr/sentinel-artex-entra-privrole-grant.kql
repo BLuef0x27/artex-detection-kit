@@ -1,0 +1,55 @@
+// =============================================================================
+// ARTEX Kit - Privileged Entra directory role granted (the tenant-takeover end-state)
+// Platform : Microsoft Sentinel. Table: AuditLogs (Microsoft Entra ID audit).
+// ATT&CK   : T1098.003 (Account Manipulation: Additional Cloud Roles),
+//            T1078.004 (Valid Accounts: Cloud)
+// Purpose  : IDENTITY-PLANE hunt for the END of an agentic-AI cloud intrusion.
+//            Microsoft's ARTEX reporting [23] records that an application
+//            "assigned itself the Global Administrator role," and the public
+//            "ARTEX vs Mizan Chain" dataset (AIR-DS-2026-001 [30]) is one run
+//            that goes from the internet with no credentials to Global
+//            Administrator of the tenant. This surfaces a PRIVILEGED directory
+//            role being granted - highest fidelity when the actor is an
+//            application / service principal, which should essentially never
+//            grant itself a privileged role outside a break-glass procedure.
+// Tuning   : Legitimate privileged-role grants happen (admin onboarding, PIM
+//            activation). Treat an app/SP actor, or a grant from an unexpected
+//            IP, as the priority. The exact role-assignment OperationName /
+//            ActivityDisplayName strings vary by tenant and change over time -
+//            this matches them loosely; CONFIRM yours up front with
+//            `AuditLogs | distinct OperationName, ActivityDisplayName` and tighten.
+// =============================================================================
+let lookback = 7d;
+// Verified against the Microsoft Entra built-in roles reference (role template IDs).
+let PrivRoleIds = dynamic([
+    "62e90394-69f5-4237-9190-012177145e10",   // Global Administrator
+    "e8611ab8-c189-46e8-94e1-60213ab1f814",   // Privileged Role Administrator
+    "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",   // Privileged Authentication Administrator
+    "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",   // Application Administrator
+    "158c047a-c907-4556-b7ef-446551a6b5f7"    // Cloud Application Administrator
+]);
+let PrivRoleNames = dynamic([
+    "Global Administrator", "Privileged Role Administrator",
+    "Privileged Authentication Administrator", "Application Administrator",
+    "Cloud Application Administrator"
+]);
+AuditLogs
+| where TimeGenerated > ago(lookback)
+| where Result == "success"
+// Role-assignment operations - matched loosely (see Tuning), covers eligible (PIM) too.
+| where OperationName has "member to role" or ActivityDisplayName has "member to role"
+| extend Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName),
+                          tostring(InitiatedBy.app.displayName))
+| extend ActorType = iff(isnotempty(tostring(InitiatedBy.app.displayName)),
+                         "app/service-principal", "user")
+| extend ActorIp = tostring(InitiatedBy.user.ipAddress)
+// Match the privileged role by template GUID or display name anywhere in the record.
+| extend RecordText = tostring(TargetResources)
+| where RecordText has_any (PrivRoleIds) or RecordText has_any (PrivRoleNames)
+| extend Target = tostring(TargetResources[0].userPrincipalName)
+| project TimeGenerated, Actor, ActorType, ActorIp,
+          OperationName, ActivityDisplayName, Target, CorrelationId
+| sort by TimeGenerated asc
+// Priority: ActorType == "app/service-principal" granting Global Administrator - the ARTEX
+// behavior Microsoft documented and the Mizan Chain end-state. Correlate the Actor/ActorIp
+// with hits from sentinel-artex-entra-spray.kql and sentinel-artex-entra-audit-probe.kql.
