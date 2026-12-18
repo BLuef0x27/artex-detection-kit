@@ -1,0 +1,70 @@
+// =============================================================================
+// ARTEX Kit - Entra ID service-principal sign-in burst (credential-abuse follow-on)
+// Platform : Microsoft Defender XDR advanced hunting. Table: EntraIdSpnSignInEvents
+//            (requires Microsoft Entra ID P2). Sentinel fallback noted at the end.
+// ATT&CK   : T1078.004 (Valid Accounts: Cloud), T1550 (Alternate Auth Material),
+//            T1098.001 (Account Manipulation: app/SP credentials) as the precursor.
+// Purpose  : The step AFTER an agent "adds credentials to an application" - the
+//            service principal then signs in to act as that app. Microsoft records
+//            this in Storm-0940 ARTEX activity (ARTEX agents added credentials to
+//            applications; an application then assigned itself Global Administrator).
+//            The kit already hunts USER sign-ins (spray) and AuditLogs changes; this
+//            closes the gap on SERVICE-PRINCIPAL sign-ins, a surface the user
+//            sign-in tables never show.
+// Shape    : One source IP driving several distinct service principals, with a mix
+//            of failures (wrong/expired secret while the agent tries keys) and at
+//            least one success - OR any sign-in carrying an ARTEX/norma user agent.
+// NOTE     : ErrorCode here is an INTEGER (0 = success), unlike SigninLogs.ResultType
+//            which is a string. 7000215 = invalid client secret, 7000222 = expired
+//            client secret keys (AADSTS7000215 / AADSTS7000222) - the tells of an
+//            agent spraying app secrets.
+// =============================================================================
+let lookback = 1d;
+let window = 1h;
+let MinDistinctSpns = 3;     // distinct service principals from one IP in `window`
+let SecretErrors = dynamic([7000215, 7000222]);  // invalid / expired client secret
+EntraIdSpnSignInEvents
+| where Timestamp > ago(lookback)
+| where IsManagedIdentity == false          // managed identities don't carry secrets to spray
+| summarize
+    DistinctSpns   = dcount(ServicePrincipalId),
+    Failures       = countif(ErrorCode != 0),
+    SecretFailures = countif(ErrorCode in (SecretErrors)),
+    Successes      = countif(ErrorCode == 0),
+    ArtexUa        = countif(UserAgent has_any ("artex", "norma")),
+    Spns           = make_set(ServicePrincipalName, 15),
+    Resources      = make_set(ResourceDisplayName, 10),
+    UserAgents     = make_set(UserAgent, 10),
+    ErrorCodes     = make_set(ErrorCode, 10),
+    FirstSeen      = min(Timestamp),
+    LastSeen       = max(Timestamp)
+    by IPAddress, bin(Timestamp, window)
+// Burst of distinct SPNs with both a failure and a success, OR an ARTEX/norma UA on any SPN sign-in.
+| where (DistinctSpns >= MinDistinctSpns and Failures >= 1 and Successes >= 1) or ArtexUa > 0
+| extend Verdict = case(ArtexUa > 0, "artex/norma user-agent on SP sign-in",
+                        SecretFailures > 0 and Successes > 0, "secret-spray then success",
+                        "multi-SP sign-in burst from one IP")
+| project LastSeen, IPAddress, Verdict, DistinctSpns, Failures, SecretFailures, Successes,
+          ArtexUa, Spns, Resources, UserAgents, ErrorCodes, FirstSeen
+| sort by ArtexUa desc, DistinctSpns desc, SecretFailures desc
+// Tuning:
+//  - ARTEX UAs are operator-configurable (empty by default); treat ArtexUa as high-signal
+//    when present but never rely on its ABSENCE. The burst shape is the durable signal.
+//  - Allow-list known automation egress IPs that legitimately drive many app sign-ins
+//    (CI/CD runners, API gateways). Escalate any SP that succeeds here into
+//    sentinel-artex-entra-privrole-grant.kql - a freshly-authenticated SP that then grants
+//    itself a privileged role is the exact Storm-0940 chain.
+// -----------------------------------------------------------------------------
+// Sentinel-native fallback (no Defender XDR / no P2): AADServicePrincipalSignInLogs.
+// That table has ServicePrincipalId / ServicePrincipalName / ResultType (STRING) /
+// IPAddress / ResourceDisplayName but NO UserAgent column, so drop the ArtexUa clause
+// and match ResultType in ("7000215","7000222") as strings:
+//
+//   AADServicePrincipalSignInLogs
+//   | where TimeGenerated > ago(1d)
+//   | summarize DistinctSpns=dcount(ServicePrincipalId),
+//               Failures=countif(ResultType != "0"),
+//               Successes=countif(ResultType == "0")
+//       by IPAddress, bin(TimeGenerated, 1h)
+//   | where DistinctSpns >= 3 and Failures >= 1 and Successes >= 1
+// -----------------------------------------------------------------------------

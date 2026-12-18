@@ -203,6 +203,31 @@ target accounts failing (`ResultType` 50126 / 50053 / …) from few source IPs i
 (`T1110.003`) — the Sentinel counterpart to the kit's Splunk `cloud-identity-velocity` rule.
 It is a behavioral shape, not a threshold Microsoft published.
 
+**Service-principal sign-ins — the step after "added credentials to applications."** Microsoft's
+narrative pairs a credential-add with the application then *acting* as that app; the sign-in that
+bridges them lands only in the **service-principal** sign-in telemetry, not the user tables above.
+Microsoft publishes a Defender XDR hunt over **`EntraIdSpnSignInEvents`** (requires Entra ID P2)
+for this: service-principal sign-ins from one IP with `IsManagedIdentity == false`, a mix of
+failures and at least one success, and/or an ARTEX/`norma` user agent. The failure codes it keys on
+are the client-secret tells **`7000215`** (invalid client secret) and **`7000222`** (expired client
+secret) — an agent trying secrets against an app. `EntraIdSpnSignInEvents.ErrorCode` is an **integer**
+(`0` = success), unlike `SigninLogs.ResultType` which is a string. Runnable as
+[`sentinel-artex-entra-spn-signin.kql`](siem-edr/sentinel-artex-entra-spn-signin.kql) (`T1078.004`/
+`T1550`), with a Sentinel-native `AADServicePrincipalSignInLogs` fallback inline (that table has no
+`UserAgent` column, so the UA clause is dropped there).
+
+**Microsoft's named Entra audit operations and corroborating product alerts [23].** The self-grant
+chain is driven by these `AuditLogs` `OperationName`s: `Add service principal credentials`,
+`Add member to role`, and `Add app role assignment to service principal` — Microsoft's own hunt
+correlates a **credential-add followed by a role/app-role assignment by the same identity within an
+hour**, which is the cred-add→self-grant precursor to
+[`sentinel-artex-entra-privrole-grant.kql`](siem-edr/sentinel-artex-entra-privrole-grant.kql). The
+activity also lights up named vendor detections (useful as corroboration, not as hunt strings):
+Defender XDR **"Application self-assigned Global Administrator role"**; Defender for Cloud Apps
+**"Suspicious addition of application role assignments by service principal to itself"**; Defender
+for Identity **"Suspicious service principal sign-in following credential addition"**; and Defender
+Antivirus **`Behavior:Win64/ArtexAI`** on the host side.
+
 ### Cloud control-plane permission probing (SOC Prime [26] — secondary, low confidence)
 
 > **Provenance caveat.** This is a **secondary** observation. SOC Prime lists it with **no
