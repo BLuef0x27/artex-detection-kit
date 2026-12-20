@@ -7,7 +7,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 
 | Layer | What it catches | Files |
 |---|---|---|
-| **SIEM / EDR** | Web server processes spawning shells and recon tools; offensive-tool staging on compromised hosts; high-velocity cloud credential spraying and recon; user-agent/path-diversity web scanning | `detections/siem-edr/` |
+| **SIEM / EDR** | Web server processes spawning shells and recon tools; offensive-tool staging on compromised hosts; high-velocity cloud credential spraying and recon; user-agent/path-diversity web scanning; outbound LLM-API egress from server-role hosts (on-host agent beaconing to its model) | `detections/siem-edr/` |
 | **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port, server-segment fetch of offensive tooling, ARTEX console auth cookie | `detections/waf-ids/` |
 | **Host / DFIR** | Source-verified indicators that an ARTEX console/instance is running: `artex_token` cookie, JWT subject, DB name, env vars, session and worker-chat markers, enrichment-prober fingerprint | `detections/ARTEX-IOCs.md` |
 | **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
@@ -50,6 +50,8 @@ detections/
     sentinel-artex-entra-spn-signin.kql  Defender XDR EntraIdSpnSignInEvents (service-principal secret-spray/sign-in burst; T1078.004/T1550)
     sentinel-artex-entra-audit-probe.kql Sentinel, Entra AuditLogs (probe-then-revert; T1098/T1526)
     sentinel-artex-entra-privrole-grant.kql  Sentinel, Entra AuditLogs (privileged role granted; T1098.003)
+    sentinel-artex-llm-egress.kql        Defender XDR / Sentinel (DeviceNetworkEvents): LLM-API egress from server-role hosts
+    splunk-artex-llm-egress.spl          Splunk, proxy/NGFW/Zeek: LLM-API egress from server-role hosts
     sigma-artex-behavioral.yml           Sigma collection: process_creation + webserver + tool-fetch
   waf-ids/
     suricata-artex.rules                 SIDs 9001001-9001006
@@ -96,9 +98,9 @@ If you can confirm or refute an indicator, please open an issue with sanitized e
 
 ### 1. SIEM / EDR
 
-**Microsoft Defender XDR / Sentinel.** Paste `sentinel-artex-process-tree.kql` into Advanced Hunting, run it over 7–30 days to baseline, then save it as a custom detection rule (frequency 1h, lookback 1d). `sentinel-web-ua-path-diversity.kql` is a separate analytics rule over web access logs; point it at your web table (`W3CIISLog`, App Gateway, WAF) and baseline it the same way. For the **identity plane**, `sentinel-artex-entra-spray.kql` (Entra `SigninLogs`), `sentinel-artex-entra-spn-signin.kql` (Defender XDR `EntraIdSpnSignInEvents`, Entra ID P2 — with a Sentinel `AADServicePrincipalSignInLogs` fallback inline), `sentinel-artex-entra-audit-probe.kql` and `sentinel-artex-entra-privrole-grant.kql` (Entra `AuditLogs`) run as separate analytics rules; set their thresholds and allow-list PIM/IaC service principals before enabling. Together they trace the agentic kill-chain — spray → **app-credential abuse / service-principal sign-in** → permission-probe → self-granted Global Admin — you can replay-test against the "ARTEX vs Mizan Chain" dataset.
+**Microsoft Defender XDR / Sentinel.** Paste `sentinel-artex-process-tree.kql` into Advanced Hunting, run it over 7–30 days to baseline, then save it as a custom detection rule (frequency 1h, lookback 1d). `sentinel-web-ua-path-diversity.kql` is a separate analytics rule over web access logs; point it at your web table (`W3CIISLog`, App Gateway, WAF) and baseline it the same way. For the **identity plane**, `sentinel-artex-entra-spray.kql` (Entra `SigninLogs`), `sentinel-artex-entra-spn-signin.kql` (Defender XDR `EntraIdSpnSignInEvents`, Entra ID P2 — with a Sentinel `AADServicePrincipalSignInLogs` fallback inline), `sentinel-artex-entra-audit-probe.kql` and `sentinel-artex-entra-privrole-grant.kql` (Entra `AuditLogs`) run as separate analytics rules; set their thresholds and allow-list PIM/IaC service principals before enabling. Together they trace the agentic kill-chain — spray → **app-credential abuse / service-principal sign-in** → permission-probe → self-granted Global Admin — you can replay-test against the "ARTEX vs Mizan Chain" dataset. `sentinel-artex-llm-egress.kql` is a separate analytics rule over `DeviceNetworkEvents`: it flags server-role hosts making outbound HTTPS to public LLM API endpoints (OpenAI, Anthropic, OpenRouter, Gemini, DeepSeek, Bedrock, …). A web/app server has no reason to call an inference API, so this catches an on-host autonomous agent reaching back to its model — the destination-and-volume complement to the egress HTTP-fingerprint rules (opencode/Anthropic/Codeium impersonation) in [ARTEX-IOCs.md](detections/ARTEX-IOCs.md). Edit the host list and the server-role patterns to your estate and baseline before enabling.
 
-**Splunk.** Change `index=aws` to your CloudTrail index and save `splunk-cloud-identity-velocity.spl` as a scheduled search (cron `*/5 * * * *`, time range `-10m`, trigger when results > 0). It needs the Splunk Add-on for AWS (`sourcetype=aws:cloudtrail`). `splunk-web-ua-path-diversity.spl` runs the same way over web access logs — set `index=web` and the sourcetype list to match your estate.
+**Splunk.** Change `index=aws` to your CloudTrail index and save `splunk-cloud-identity-velocity.spl` as a scheduled search (cron `*/5 * * * *`, time range `-10m`, trigger when results > 0). It needs the Splunk Add-on for AWS (`sourcetype=aws:cloudtrail`). `splunk-web-ua-path-diversity.spl` runs the same way over web access logs — set `index=web` and the sourcetype list to match your estate. `splunk-artex-llm-egress.spl` runs over proxy / NGFW / Zeek data — point it at that index, map the SNI/host field, and supply the `server_assets` and `llm_allowlist` lookups it references.
 
 **Sigma.** Convert the collection to your backend:
 
@@ -183,6 +185,7 @@ Import `dashboards/sentinel/artex-detection-workbook.json` (Sentinel → Workboo
 | ModSec 990012 | Real users named *Canary*, QA accounts containing `probe` or `pentest` | Narrow the list, or move the rule to `pass` + logging and alert on volume |
 | Sigma tool-fetch / Suricata 9001005 | CI build hosts, golden-image pipelines, developers installing a named package, your own assessors | Scope to server/DMZ segments; allow-list build, CI and assessment hosts by host + operator |
 | Splunk / KQL UA + path diversity | NAT egress IPs, SSO brokers, CDNs, synthetic monitors, vuln scanners you run yourself | Exclude known egress IPs with a lookup; baseline 7-30 days and tune thresholds before enabling |
+| KQL / Splunk LLM-API egress | Sanctioned AI assistants or your own LLM-backed apps running on servers; developer workstations miscategorized as servers | Allow-list sanctioned (host, process) pairs via lookup/`SanctionedProcesses`; tighten the server-role match to real server segments; raise the burst threshold after baselining |
 | Suricata 9001006 | Your own authorized ARTEX console; an unrelated app that names a cookie `artex_token` | Allow-list the assessment console host/IP; this flags an ARTEX *instance*, not an inbound attack |
 | Deception (all) | None by design: nothing legitimate touches decoys | If one fires, treat it as an incident, not noise |
 

@@ -1,0 +1,84 @@
+// =============================================================================
+// ARTEX Detection Kit - Outbound LLM-API egress from server-role hosts
+// Platform : Microsoft Defender XDR (Advanced Hunting) / Microsoft Sentinel
+// Table    : DeviceNetworkEvents
+// ATT&CK   : T1071.001 (Application Layer Protocol: Web), T1567 (Exfiltration
+//            Over Web Service), T1105 (Ingress Tool Transfer)
+// Purpose  : An autonomous AI agent that has landed on a victim host has to
+//            reach its model to keep thinking. That shows up as a web/app
+//            SERVER segment host making outbound HTTPS to a public LLM API
+//            endpoint - traffic that normal server workloads do not generate.
+//            This is a DESTINATION + SOURCE-ROLE + VOLUME behavioral hunt; it
+//            complements the egress HTTP-fingerprint rules (opencode/Anthropic/
+//            Codeium impersonation headers) in ARTEX-IOCs.md, which key on how
+//            the request looks rather than where it goes.
+// Tuning   : See README.md "False-positive tuning". Sanctioned AI assistants
+//            (Copilot, your own LLM apps) and developer workstations are the
+//            common benign hits; this rule scopes to server-role devices and
+//            lets you allow-list sanctioned processes + destinations.
+// Note     : Endpoint coverage depends on DeviceNetworkEvents recording
+//            RemoteUrl (SNI/host). Where only RemoteIP is present, pair this
+//            with the proxy/firewall version (splunk-artex-llm-egress.spl) or
+//            a destination-IP watchlist for these providers.
+// =============================================================================
+let lookback = 1d;
+let bucket = 10m;
+// Public LLM / inference API hosts. Extend for providers in your estate.
+let LlmApiHosts = dynamic([
+    "api.openai.com", "openai.azure.com",            // OpenAI / Azure OpenAI
+    "api.anthropic.com",                              // Anthropic
+    "openrouter.ai", "api.openrouter.ai",             // OpenRouter
+    "generativelanguage.googleapis.com",              // Google Gemini
+    "api.deepseek.com",                               // DeepSeek
+    "api.mistral.ai",                                 // Mistral
+    "api.cohere.ai", "api.cohere.com",                // Cohere
+    "api.groq.com",                                   // Groq
+    "api.together.xyz", "api.together.ai",            // Together
+    "api.x.ai",                                       // xAI / Grok
+    "api.perplexity.ai",                              // Perplexity
+    "api.fireworks.ai",                               // Fireworks
+    "bedrock-runtime"                                 // AWS Bedrock (regional; substring)
+]);
+// Server-role device name patterns. Tune to your naming convention, or replace
+// with a DeviceInfo join on OSPlatform/DeviceType to select servers.
+let ServerNamePatterns = dynamic(["web", "www", "iis", "app", "api", "srv", "svc", "dmz", "nginx", "apache", "tomcat", "node", "php"]);
+// Processes that are ALLOWED to talk to an LLM endpoint (sanctioned AI tooling
+// or your own apps). Allow-listing a server app here is a per-estate decision.
+let SanctionedProcesses = dynamic([]);  // e.g. "my-approved-llm-app.exe"
+DeviceNetworkEvents
+| where Timestamp > ago(lookback)
+| where isnotempty(RemoteUrl)
+| extend Host = tolower(RemoteUrl)
+| where Host has_any (LlmApiHosts)
+| extend Proc = tolower(InitiatingProcessFileName)
+| where Proc !in~ (SanctionedProcesses)
+| extend DevLower = tolower(DeviceName)
+| extend IsServerRole = DevLower has_any (ServerNamePatterns)
+// Keep server-role hosts; on workstations keep only server-ish processes that
+// should never call an LLM (web/app runtimes, shells, recon tooling).
+| extend ServerProc = Proc in~ (dynamic([
+    "w3wp.exe","httpd.exe","httpd","apache2","nginx.exe","nginx",
+    "tomcat.exe","tomcat9.exe","tomcat10.exe","java.exe","java",
+    "node.exe","node","php-cgi.exe","php-cgi","php-fpm",
+    "powershell.exe","pwsh.exe","pwsh","cmd.exe","bash","sh","python.exe","python3","curl.exe","curl"]))
+| where IsServerRole or ServerProc
+| summarize
+    Requests = count(),
+    DistinctHosts = dcount(Host),
+    FirstSeen = min(Timestamp),
+    LastSeen = max(Timestamp),
+    SampleHosts = make_set(Host, 10),
+    SampleRemoteIPs = make_set(RemoteIP, 10),
+    SampleCmdLines = make_set(InitiatingProcessCommandLine, 5)
+    by bin(Timestamp, bucket), DeviceName, Proc, IsServerRole
+// Burst threshold: one server+process making repeated LLM calls in a 10m window.
+// Lower to 1 for highest-sensitivity hunting; raise after baselining.
+| where Requests >= 5 or IsServerRole
+| extend DetectionReason = case(
+    IsServerRole and Requests >= 5, "server-role host: repeated outbound LLM-API calls (possible on-host agent beaconing)",
+    IsServerRole,                   "server-role host: outbound LLM-API call (unusual for a server workload)",
+                                    "web/app runtime or shell on non-server host calling an LLM API")
+| project bin_Timestamp = Timestamp, DeviceName, InitiatingProcess = Proc,
+          DetectionReason, Requests, DistinctHosts, FirstSeen, LastSeen,
+          SampleHosts, SampleRemoteIPs, SampleCmdLines
+| order by Requests desc, LastSeen desc

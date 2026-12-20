@@ -1,0 +1,42 @@
+``` =============================================================================
+ARTEX Detection Kit - Outbound LLM-API egress from server-role hosts
+Platform : Splunk (web proxy / NGFW / Zeek conn+dns, CIM Network_Traffic or Web)
+ATT&CK   : T1071.001 (Web protocol), T1567 (Exfiltration Over Web Service),
+           T1105 (Ingress Tool Transfer)
+Logic    : Fires when a SERVER-segment source makes outbound HTTPS to a public
+           LLM API endpoint. An on-host autonomous agent must reach its model
+           to keep operating, so LLM egress FROM a web/app server - which has
+           no business calling an inference API - is the signal. Companion to
+           sentinel-artex-llm-egress.kql and the egress HTTP-fingerprint rules
+           in ARTEX-IOCs.md (opencode/Anthropic/Codeium impersonation).
+Setup    : - Point index/sourcetype at your proxy/firewall/Zeek data.
+           - Adjust the `dest` field to your schema (dest, dest_host, query,
+             ssl_server_name / SNI). This example coalesces common ones.
+           - Replace the server_cidr macro/list with YOUR web/app segments,
+             or swap for an asset-group lookup (category=server).
+           - Allow-list sanctioned LLM apps by (src, app/process) in a lookup.
+============================================================================= ```
+index=proxy OR index=network OR index=zeek
+| eval dest_host=lower(coalesce(ssl_server_name, query, dest_host, url_domain, dest))
+| search dest_host IN ("api.openai.com","*.openai.azure.com","api.anthropic.com","openrouter.ai","api.openrouter.ai","generativelanguage.googleapis.com","api.deepseek.com","api.mistral.ai","api.cohere.ai","api.cohere.com","api.groq.com","api.together.xyz","api.together.ai","api.x.ai","api.perplexity.ai","api.fireworks.ai","bedrock-runtime.*.amazonaws.com")
+``` Keep only sources in your server segments. Replace with a CIDR match or an
+    asset lookup; this example uses a server_cidr lookup (src, is_server). ```
+| lookup server_assets src OUTPUT is_server
+| where is_server="true"
+``` Drop sanctioned LLM apps: lookup of approved (src, process/app) pairs. ```
+| lookup llm_allowlist src process OUTPUT allowed
+| where isnull(allowed)
+| bin _time span=10m
+| stats count AS requests,
+        dc(dest_host) AS distinct_llm_hosts,
+        values(dest_host) AS llm_hosts,
+        values(process) AS processes,
+        min(_time) AS first_seen,
+        max(_time) AS last_seen
+        by _time, src, src_host
+``` Burst threshold: lower to 1 for max-sensitivity hunting; raise after baselining. ```
+| where requests>=5
+| eval first_seen=strftime(first_seen,"%F %T"), last_seen=strftime(last_seen,"%F %T")
+| eval detection_reason="server-role host: repeated outbound LLM-API calls (possible on-host agent beaconing)"
+| table _time, src, src_host, detection_reason, requests, distinct_llm_hosts, llm_hosts, processes, first_seen, last_seen
+| sort - requests
