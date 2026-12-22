@@ -1,6 +1,6 @@
 # =============================================================================
 # ARTEX Detection Kit - Suricata IDS/IPS rules
-# SID range : 9001001 - 9001007 (local range; renumber if it collides)
+# SID range : 9001001 - 9001008 (local range; renumber if it collides)
 # Requires  : Suricata 6.0+ (sticky buffers http.user_agent / http.uri / http.header)
 # Test      : suricata -T -S detections/waf-ids/suricata-artex.rules -c /etc/suricata/suricata.yaml
 # To block instead of alert in IPS mode, change "alert" to "drop".
@@ -42,3 +42,15 @@ alert http any any -> any any (msg:"ARTEX-KIT ARTEX or fork console auth cookie 
 # second console cookie name alongside artex_token. See detections/ARTEX-IOCs.md (fork indicators).
 # FP note: your own authorized ARTEX assessment console will also match - allow-list it.
 alert http any any -> any any (msg:"ARTEX-KIT artex-ymh fork console cookie artex_gate"; flow:established,to_server; http.cookie; content:"artex_gate"; nocase; threshold:type limit, track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001007; rev:1; metadata:created_at 2026_12_09, attack_target Any, mitre_technique_id T1071.001;)
+
+
+# 9001008 - Enrichment-prober TLS fingerprint (captured in-lab 2026-12-22 from BaaRai/ARTEX,
+# Go 1.26.10). The prober sets no custom cipher suites, so JA3/JA4 is the Go stdlib default
+# ClientHello: JA3 8a9d5d0f12f7d43ee3af1c51d2998d99, JA4 t13i181000_85036bcba153_d41ae481755e.
+# This rule matches the JA4 cipher+extension tail, which is SNI/ALPN-independent, so it fires
+# for both IP and hostname targets (a hostname target only changes the JA4_a prefix).
+# CAVEAT: this fingerprints the *Go 1.26 stdlib TLS client*, shared by other Go tools using
+# default TLS and version-dependent (a Go 1.22 build differs) - MEDIUM confidence; pair with
+# the prober's behavioral tell (GET with a UA but no Accept header, Connection: close, no
+# cookies, no redirects). Requires Suricata 7.0.3+ with JA4 fingerprinting available.
+alert tls $EXTERNAL_NET any -> $HOME_NET any (msg:"ARTEX-KIT enrichment-prober TLS JA4 (Go stdlib default ClientHello - pair with no-Accept-header behavior)"; flow:established,to_server; ja4.hash; content:"_85036bcba153_d41ae481755e"; endswith; classtype:web-application-attack; reference:url,github.com/BLuef0x27/artex-detection-kit; sid:9001008; rev:1; metadata:created_at 2026_12_22, attack_target Web_Server, mitre_technique_id T1595;)

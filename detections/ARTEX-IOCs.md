@@ -83,13 +83,32 @@ client):
 - Sets **no `Accept` header** and no cookies — only a (default-empty) User-Agent
 - Response body capped at ~1 MiB
 
-To turn this into a production rule, **capture the JA3/JA4 hash and header order in your own
-lab**: run ARTEX against a target behind a TLS-visible sensor (Suricata/Zeek with JA3/JA4
-enabled, or a MITM proxy), record the enrichment prober's handshake and request, and add the
-hash here. A JA3/JA4 match is far lower false-positive than header heuristics. Until then,
-hunt for: `GET` requests with a User-Agent but **no `Accept` header**, `Connection: close`,
-no cookies, no redirects followed — correlated with recon-style path breadth from one source
-(see `splunk-web-ua-path-diversity.spl`).
+### Captured TLS fingerprint (lab, 2026-12-22)
+
+Captured first-hand from the live enrichment prober (`BaaRai/ARTEX`, built with **Go 1.26.10**)
+probing a TLS listener in the lab. JA4 computed per the FoxIO spec and validated against its
+worked example.
+
+| | Value |
+|---|---|
+| **JA3** | `8a9d5d0f12f7d43ee3af1c51d2998d99` |
+| **JA4** | `t13i181000_85036bcba153_d41ae481755e` |
+| JA4 decoded | TLS 1.3 · no SNI (IP target) · 18 ciphers · 10 extensions · no ALPN |
+
+The JA4 tail **`_85036bcba153_d41ae481755e`** (cipher-hash + extension/sig-alg-hash) is
+independent of SNI and ALPN, so it holds whether the prober probes an IP or a hostname — a
+hostname target only flips the `i`→`d` and the extension count (`t13d181100_…`, same tail).
+Matching that tail (`ja4.hash; endswith`) catches both. Caught on the wire by **Suricata
+9001008**.
+
+> **Important — this fingerprints the Go stdlib TLS client, not ARTEX uniquely.** The prober
+> sets no custom cipher suites, so JA3/JA4 is the **Go 1.26 `crypto/tls` default ClientHello**;
+> other Go 1.26 tools using default TLS share it, and it **shifts across Go versions** (a Go
+> 1.22 build gave a different JA3 in testing). Treat it as medium-confidence on its own and
+> pair it with the prober's behavioral tell — a `GET` with a User-Agent but **no `Accept`
+> header**, `Connection: close`, no cookies, no redirects followed, correlated with recon-style
+> path breadth from one source (`splunk-web-ua-path-diversity.spl`). Re-capture against the Go
+> version of the build you are chasing.
 
 ## Case sensitivity
 
