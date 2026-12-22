@@ -105,6 +105,13 @@ references are to each fork's tree and drift across versions). They do **not** r
 durable indicators above — a fork keeps those unless noted — they are additional strings a
 specific fork emits. Hunt case-insensitively.
 
+> **First-hand verification (2026-12-22).** The `panda0x123/artex-ymh` markers below were
+> re-checked directly against that fork's live source (latest push 2026-09-19) — all still
+> present — rather than only via the vastzero analysis, and a few extra source locations are
+> folded into the rows. Note the **original `Autumn-27/ARTEX` upstream is now removed (GitHub
+> 404)**, so references to “the Autumn-27 tree” can no longer be re-checked there; the live
+> continuations are `BaaRai/ARTEX` (now the largest), `RuoJi6/ARTEX` and `jiwoochris/artex-global`.
+
 ### panda0x123/artex-ymh (mirror: ChaNg1o1/artex-ymh) — intranet operations subsystem [18]
 
 ~6,500 lines of added offensive Go across 34 files: encrypted webshells, chisel/suo5
@@ -112,12 +119,12 @@ tunnels, honeypot detection, credential harvesting, and an `LD_PRELOAD` bypass.
 
 | Indicator | Value | Where | Side | Notes |
 |---|---|---|---|---|
-| Encrypted-webshell client UA | `Mozilla/5.0 (ARTEX)` | `session/http_shell_enc.go:253–265` | network | AES-256-GCM POST with `Content-Type: text/plain`; 0–64 random padding bytes prepended per frame to defeat length analysis. Already caught by Suricata **9001001** (`artex`, nocase). |
+| Encrypted-webshell client UA | `Mozilla/5.0 (ARTEX)` | `session/http_shell_enc.go:259`, `session/http_shell.go:257` | network | AES-256-GCM POST with `Content-Type: text/plain`; 0–64 random padding bytes prepended per frame to defeat length analysis. Already caught by Suricata **9001001** (`artex`, nocase). |
 | Console cookie variant | `artex_gate` | fork | network | A second console cookie alongside `artex_token`. Suricata **9001007**. |
-| Webshell KDF domain-separation labels | `artex-enc-v1`, `artex-mac-v1` | `session/shelltpl/php_enc.php.tpl` | host (file content) | The obfuscator splits these literals, but partial matches on `artex-enc` / `artex-mac` in web-writable file content still locate deployed PHP webshells — a good YARA / `grep -r` seed. |
+| Webshell KDF domain-separation labels | `artex-enc-v1`, `artex-mac-v1` | `session/shelltpl/php_enc.php.tpl:40,42,56,58`, `session/shellgen.go:151`, `session/http_shell_enc.go:181,219` | host (file content) | `shellgen.go`'s `obfuscatePHP` splits these literals into concatenated single-quoted fragments (e.g. `'artex-'.'enc-v1'`) in the **deployed** shell — so a flat string match on disk can miss them. Match the fragment stems (`artex-enc`, `artex-mac`) or key on the network UA / protocol shape instead. Good YARA / `grep -r` seed. |
 | Webshell filename pattern | `{cache\|sys\|img\|db\|conf\|util\|lib\|api}_{hex}.{php\|jsp}` | `session/shellgen.go` | host | e.g. `cache_9f3a1c7b.php`. Combine with the label match above. |
 | Tunnel probe sentinels | `ARTEX_<tag>_OK`, `…_FAIL`, `…_FILTERED`, `…_REFUSED` | `probeCmd` | host/log | Deterministic markers in shell output from chisel/suo5 reachability probes. |
-| `LD_PRELOAD` bypass object | magic bytes `ARTEXLDPATHv1` | embedded x86-64 `.so` | host (file content) | Precompiled shared object that bypasses PHP `disable_functions` when `mail()`/`putenv()` remain. Scan web/upload dirs for the magic string. |
+| `LD_PRELOAD` bypass object | magic bytes `ARTEXLDPATHv1\x00\x00\x00` (16 B) | emitted by `session/ldpreloadgen/main.go:52`; slot parsed in `session/bypass.go:41`; lands in an embedded x86-64 `.so` | host (file content) | Precompiled shared object that bypasses PHP `disable_functions` when `mail()`/`putenv()` remain. Scan web/upload dirs for the magic string. |
 
 **Honeypot / decoy evasion — this directly affects the kit's deception layer.** The fork's
 `honeydetect/` module passively scores **11 signatures** to flag deception products —
