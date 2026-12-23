@@ -10,6 +10,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 | **SIEM / EDR** | Web server processes spawning shells and recon tools; offensive-tool staging on compromised hosts; high-velocity cloud credential spraying and recon; user-agent/path-diversity web scanning; outbound LLM-API egress from server-role hosts (on-host agent beaconing to its model) | `detections/siem-edr/` |
 | **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port, server-segment fetch of offensive tooling, ARTEX console auth cookie | `detections/waf-ids/` |
 | **Host / DFIR** | Source-verified indicators that an ARTEX console/instance is running: `artex_token` cookie, JWT subject, DB name, env vars, session and worker-chat markers, enrichment-prober fingerprint | `detections/ARTEX-IOCs.md` |
+| **AD / Kerberos (observed)** | **First-hand lab-observed** ARTEX-vs-AD behavior: AS-REP roasting (4768) + kerberoasting (4769) + the same-source dual-roast cadence, and the ARTEX-specific **`LD_PRELOAD` clock-skew shim** it auto-built to beat `KRB_AP_ERR_SKEW`. The Kerberos-event rules are tool-agnostic; the shim + cadence are the agent fingerprint | `detections/ARTEX-AD-observed.md`, `detections/siem-edr/*artex-ad-*`, `*timeskew*` |
 | **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
 | **Deception** | AWS decoy credentials and secrets wired to an instant alert, "context bomb" lure files that agents harvest and act on, and a low-interaction web honeypot that serves those lures and logs every probe | `deception/canaries/`, `deception/honeypot/` |
 | **Hunting** | Offline hunter that applies the kit's indicators to telemetry you already have — honeypot events, web access logs, Suricata `eve.json` — and emits triaged JSONL findings with the same markers and the behavioral UA/path-diversity thresholds; the "point it at your logs" companion to the SIEM rules | `tools/artex_hunt.py` |
@@ -42,6 +43,7 @@ Each layer assumes the one before it may be bypassed. An agent that slips past t
 ```
 detections/
   ARTEX-IOCs.md                          Source-verified host/console indicators (DFIR, file:line)
+  ARTEX-AD-observed.md                   First-hand lab-observed ARTEX-vs-AD behavior (2026-12-22)
   siem-edr/
     sentinel-artex-process-tree.kql      Defender XDR / Sentinel (DeviceProcessEvents)
     splunk-cloud-identity-velocity.spl   Splunk, aws:cloudtrail
@@ -57,6 +59,12 @@ detections/
     eql-artex-web-to-shell.eql           Elastic EQL: web runtime -> shell/recon (process)
     eql-artex-web-to-tool-sequence.eql   Elastic EQL sequence: web->shell THEN recon tooling
     eql-artex-enrichment-prober-ja4.eql  Elastic EQL: enrichment-prober JA4 (network twin of sid 9001008)
+    sigma-artex-ad-kerberos.yml          Sigma: AS-REP roasting (4768) + kerberoasting (4769)
+    sentinel-artex-ad-kerberos.kql       Sentinel SecurityEvent: AS-REP + kerberoast + dual-roast cadence
+    splunk-artex-ad-kerberos.spl         Splunk WinEventLog: same, with the same-source correlation
+    eql-artex-ad-kerberos-burst.eql      Elastic EQL sequence: AS-REP THEN kerberoast from one source
+    sigma-artex-timeskew-preload.yml     Sigma: the LD_PRELOAD clock-skew shim (ARTEX-specific)
+    eql-artex-timeskew-preload.eql       Elastic EQL: LD_PRELOAD + SKEW_SECONDS time shim
   waf-ids/
     suricata-artex.rules                 SIDs 9001001-9001006
     modsecurity-artex.conf               Rule IDs 990010-990012

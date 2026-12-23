@@ -1,0 +1,11 @@
+// ARTEX-specific host IOC - the LD_PRELOAD clock-skew shim ARTEX auto-built to beat
+//   KRB_AP_ERR_SKEW: a process run with LD_PRELOAD + SKEW_SECONDS, or the gcc build of a
+//   clock_gettime interposer (timeskew.c -> libtimeskew.so). An autonomous-agent artifact.
+// Platform : Elastic Security (EQL). Data: process events (ECS process.name, process.command_line).
+//            ATT&CK: T1574.006 (Dynamic Linker Hijacking), defense evasion.
+// Note     : relies on LD_PRELOAD/SKEW_SECONDS being in the captured command line (shell
+//            invocation) or the shim compile - env-only launches may hide it. Source:
+//            ../ARTEX-AD-observed.md.
+process where
+  (wildcard(process.command_line, "*LD_PRELOAD*") and wildcard(process.command_line, "*SKEW_SECONDS*")) or
+  (process.name in ("gcc", "cc", "clang") and wildcard(process.command_line, "*-shared*") and wildcard(process.command_line, "*timeskew*", "*clock_gettime*"))

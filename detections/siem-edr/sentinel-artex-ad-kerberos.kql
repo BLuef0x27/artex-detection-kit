@@ -1,0 +1,38 @@
+// =============================================================================
+// ARTEX Detection Kit - AD Kerberos abuse (AS-REP roasting + kerberoasting) and the
+//   ARTEX "does both from one source" cadence.
+// Platform : Microsoft Sentinel / Defender XDR (Advanced Hunting). Table: SecurityEvent
+//            (Windows Security log from the DCs; EventID 4768 / 4769).
+// ATT&CK   : T1558.004 (AS-REP Roasting), T1558.003 (Kerberoasting).
+// Scope    : The two base branches are TOOL-AGNOSTIC (any AS-REP/kerberoast tool). The final
+//            correlation - one source performing BOTH techniques in a short window, writing a
+//            burst of ticket requests - is the autonomous-agent shape ARTEX showed (2026-12-22
+//            lab; see detections/ARTEX-AD-observed.md). Allow-list your own assessment host.
+// =============================================================================
+let lookback = 1d;
+let asrep =
+    SecurityEvent
+    | where TimeGenerated > ago(lookback)
+    | where EventID == 4768 and tostring(PreAuthType) == "0"
+    | where TargetUserName !endswith "$"
+    | project TimeGenerated, Technique = "AS-REP", Account = TargetUserName, IpAddress, Computer;
+let kerberoast =
+    SecurityEvent
+    | where TimeGenerated > ago(lookback)
+    | where EventID == 4769 and tostring(TicketEncryptionType) == "0x17"
+    | where ServiceName !endswith "$" and ServiceName !~ "krbtgt"
+    | project TimeGenerated, Technique = "Kerberoast", Account = ServiceName, IpAddress, Computer;
+// 1) Every roastable-ticket event (leads):
+//    union asrep, kerberoast | sort by TimeGenerated desc
+// 2) ARTEX cadence - one source does BOTH techniques in a 1h window:
+union asrep, kerberoast
+| summarize
+    techniques = make_set(Technique),
+    accounts   = make_set(Account),
+    requests   = count(),
+    firstSeen  = min(TimeGenerated),
+    lastSeen   = max(TimeGenerated)
+    by IpAddress, bin(TimeGenerated, 1h)
+| where array_length(techniques) >= 2
+| extend window_seconds = datetime_diff('second', lastSeen, firstSeen)
+| sort by requests desc

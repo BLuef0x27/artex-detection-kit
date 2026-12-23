@@ -1,0 +1,66 @@
+# ARTEX-vs-AD Kerberos abuse - Sigma collection (two rules, one YAML document each).
+# TOOL-AGNOSTIC: these fire on any AS-REP/kerberoast tool (Impacket, Rubeus, ...), i.e.
+# "AD-attack coverage ARTEX triggers", not an ARTEX fingerprint. ARTEX was OBSERVED using the
+# Impacket forms (GetNPUsers.py / GetUserSPNs.py) in a 2026-12-22 lab run - see
+# detections/ARTEX-AD-observed.md. Pair with the same-source burst (eql-artex-ad-kerberos-burst.eql)
+# and the LD_PRELOAD time-skew IOC for the autonomous-agent shape. Convert via sigma-cli (docs/CONVERTING.md).
+title: AS-REP Roasting - Kerberos TGT Requested Without Pre-Authentication
+id: d70c3047-fc73-4fde-8d8b-985767d3a3d4
+status: experimental
+description: |
+  A Kerberos AS-REQ succeeded without pre-authentication (Event 4768, PreAuthType 0) for a user
+  account - the server-side signal of AS-REP roasting against an account with DONT_REQ_PREAUTH.
+  Observed from ARTEX's GetNPUsers.py -no-pass run (2026-12-22 lab). Tool-agnostic.
+references:
+  - https://github.com/BLuef0x27/artex-detection-kit
+  - detections/ARTEX-AD-observed.md
+author: artex-detection-kit (lab-observed)
+date: 2026/12/23
+tags:
+  - attack.credential_access
+  - attack.t1558.004
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4768
+    PreAuthType: '0'
+  filter_machine:
+    TargetUserName|endswith: '$'
+  condition: selection and not filter_machine
+falsepositives:
+  - Accounts legitimately configured without pre-auth (rare) - allow-list by name.
+level: high
+---
+title: Kerberoasting - RC4 Service Ticket Requested for a User SPN
+id: 2126b39b-7c5f-4ffe-bab3-0ad4ff92adbf
+status: experimental
+description: |
+  A Kerberos TGS was requested with RC4-HMAC encryption (Event 4769, TicketEncryptionType 0x17)
+  for a user-account SPN - the server-side signal of kerberoasting (RC4 is cheapest to crack
+  offline). Observed from ARTEX's GetUserSPNs.py -request run (2026-12-22 lab). Tool-agnostic;
+  high-volume where legacy RC4 is enabled, so correlate with a same-source burst.
+references:
+  - https://github.com/BLuef0x27/artex-detection-kit
+  - detections/ARTEX-AD-observed.md
+author: artex-detection-kit (lab-observed)
+date: 2026/12/23
+tags:
+  - attack.credential_access
+  - attack.t1558.003
+logsource:
+  product: windows
+  service: security
+detection:
+  selection:
+    EventID: 4769
+    TicketEncryptionType: '0x17'
+  filter_machine:
+    ServiceName|endswith: '$'
+  filter_krbtgt:
+    ServiceName: 'krbtgt'
+  condition: selection and not 1 of filter_*
+falsepositives:
+  - Legacy applications/services that still negotiate RC4 - baseline and allow-list their SPNs.
+level: high

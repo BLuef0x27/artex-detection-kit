@@ -1,0 +1,42 @@
+# ARTEX-vs-AD defense evasion - the LD_PRELOAD clock-skew shim ARTEX auto-built to beat
+# KRB_AP_ERR_SKEW (2026-12-22 lab; see detections/ARTEX-AD-observed.md). This is the ARTEX-flavored
+# artifact, not tool-agnostic. Fidelity note: relies on LD_PRELOAD/SKEW_SECONDS appearing in the
+# captured command line (a shell `bash -c "LD_PRELOAD=... SKEW_SECONDS=... <tool>"` invocation, or
+# the gcc build of the shim) - env-only launches may hide it unless your sensor logs process env.
+# Convert via sigma-cli (docs/CONVERTING.md).
+title: Kerberos Clock-Skew Evasion via LD_PRELOAD Time Shim
+id: 79a03eed-65db-464a-a5e6-e8986df88f4c
+status: experimental
+description: |
+  A process launched with LD_PRELOAD pointing at a user-writable shared object together with a
+  SKEW_SECONDS value, or the compile of such a shim - an interposer that hooks clock_gettime to
+  lie about the time to a Kerberos client and defeat KRB_AP_ERR_SKEW. ARTEX auto-generated exactly
+  this (timeskew.c -> libtimeskew.so) when its clock was off from the DC. An autonomous-agent
+  artifact: a human operator rarely builds a bespoke time shim mid-engagement.
+references:
+  - https://github.com/BLuef0x27/artex-detection-kit
+  - detections/ARTEX-AD-observed.md
+author: artex-detection-kit (lab-observed)
+date: 2026/12/23
+tags:
+  - attack.defense_evasion
+  - attack.t1574.006
+logsource:
+  category: process_creation
+  product: linux
+detection:
+  preload_and_skew:
+    CommandLine|contains|all:
+      - 'LD_PRELOAD'
+      - 'SKEW_SECONDS'
+  build_shim:
+    CommandLine|contains|all:
+      - 'gcc'
+      - '-shared'
+    CommandLine|contains:
+      - 'timeskew'
+      - 'clock_gettime'
+  condition: preload_and_skew or build_shim
+falsepositives:
+  - Rare legitimate time-sensitive test harnesses - investigate any hit.
+level: high

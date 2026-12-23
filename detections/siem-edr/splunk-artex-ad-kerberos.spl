@@ -1,0 +1,18 @@
+``` ARTEX Detection Kit - Splunk. AD Kerberos abuse (AS-REP roasting + kerberoasting) and the
+    ARTEX "one source does both" cadence. Windows Security log from the DCs (EventCode 4768/4769),
+    via the Splunk Add-on for Windows. Field names vary by TA/version - coalesce() maps the common
+    ones; adjust index/sourcetype. ATT&CK T1558.004 / T1558.003. The base is tool-agnostic; the
+    same-source correlation is the autonomous-agent shape ARTEX showed - see
+    detections/ARTEX-AD-observed.md. Schedule cron */10, range -60m. ```
+index=* (source="WinEventLog:Security" OR sourcetype="XmlWinEventLog:Security" OR sourcetype="WinEventLog:Security" OR sourcetype=wineventlog) (EventCode=4768 OR EventCode=4769)
+| eval preauth=coalesce('Pre_Authentication_Type', PreAuthType, Pre_Authentication_Type)
+| eval etype=coalesce('Ticket_Encryption_Type', TicketEncryptionType, Ticket_Encryption_Type)
+| eval account=lower(coalesce('Target_User_Name', 'Service_Name', Account_Name))
+| eval src=coalesce('Client_Address', IpAddress, src_ip)
+| eval technique=case(EventCode=="4768" AND preauth=="0","AS-REP", EventCode=="4769" AND etype=="0x17","Kerberoast")
+| where isnotnull(technique) AND NOT like(account,"%$") AND account!="krbtgt"
+``` 1) leads: | table _time EventCode technique account src   2) ARTEX cadence correlation: ```
+| bin _time span=1h
+| stats dc(technique) as techniques values(technique) as techlist values(account) as accounts count as requests by src, _time
+| where techniques>=2
+| sort - requests
