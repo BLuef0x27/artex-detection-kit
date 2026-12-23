@@ -8,7 +8,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 | Layer | What it catches | Files |
 |---|---|---|
 | **SIEM / EDR** | Web server processes spawning shells and recon tools; offensive-tool staging on compromised hosts; high-velocity cloud credential spraying and recon; user-agent/path-diversity web scanning; outbound LLM-API egress from server-role hosts (on-host agent beaconing to its model) | `detections/siem-edr/` |
-| **WAF / IDS** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, self-labelling sign-ups, outbound traffic to the ARTEX console port, server-segment fetch of offensive tooling, ARTEX console auth cookie | `detections/waf-ids/` |
+| **WAF / IDS / NSM** | Reported ARTEX User-Agents, unsigned-JWT (`alg:none`) auth bypass, OAuth `redirect_uri` probes, server-segment fetch of offensive tooling, ARTEX console auth cookie, and the JA4 enrichment-prober fingerprint — for **Suricata**, **Snort** (pfSense-ready), **Zeek**, and ModSecurity; plus a **UFW egress-block + log-feed** control (`docs/ufw-egress.md`) | `detections/waf-ids/` |
 | **Host / DFIR** | Source-verified indicators that an ARTEX console/instance is running: `artex_token` cookie, JWT subject, DB name, env vars, session and worker-chat markers, enrichment-prober fingerprint | `detections/ARTEX-IOCs.md` |
 | **AD / Kerberos (observed)** | **First-hand lab-observed** ARTEX-vs-AD behavior: AS-REP roasting (4768) + kerberoasting (4769) + the same-source dual-roast cadence, and the ARTEX-specific **`LD_PRELOAD` clock-skew shim** it auto-built to beat `KRB_AP_ERR_SKEW`. The Kerberos-event rules are tool-agnostic; the shim + cadence are the agent fingerprint | `detections/ARTEX-AD-observed.md`, `detections/siem-edr/*artex-ad-*`, `*timeskew*` |
 | **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
@@ -66,7 +66,9 @@ detections/
     sigma-artex-timeskew-preload.yml     Sigma: the LD_PRELOAD clock-skew shim (ARTEX-specific)
     eql-artex-timeskew-preload.eql       Elastic EQL: LD_PRELOAD + SKEW_SECONDS time shim
   waf-ids/
-    suricata-artex.rules                 SIDs 9001001-9001006
+    suricata-artex.rules                 Suricata SIDs 9001001-9001008 (incl. JA4)
+    snort-artex.rules                    Snort port for pfSense (SIDs 9001001-9001007; no JA4)
+    artex.zeek                           Zeek policy: UA/cookie/JWT/redirect/tool-fetch/console-port
     modsecurity-artex.conf               Rule IDs 990010-990012
 deception/canaries/
   terraform/                             Decoy IAM user + secret + CloudTrail alarm
@@ -83,7 +85,8 @@ dashboards/
   splunk/artex_detection_overview.xml    Splunk Simple XML dashboard
   splunk/props.conf                      artex:honeypot sourcetype
 docs/CONVERTING.md                       Convert the Sigma rules to SPL/KQL/EQL/ES|QL with sigma-cli
-.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, EQL+Sigma-convert, Suricata -T and ModSecurity load checks
+docs/ufw-egress.md                       UFW egress-block (console ports) + log-feed to the SIEM
+.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, EQL+Sigma-convert, Suricata -T, Snort lint, Zeek parse, ModSecurity load checks
 ```
 
 ## Indicator provenance

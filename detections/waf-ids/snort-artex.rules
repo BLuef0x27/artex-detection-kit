@@ -1,0 +1,37 @@
+# =============================================================================
+# ARTEX Detection Kit - Snort rules (pfSense Snort 2.9.x compatible; also load on Snort 3).
+# Local SID range 9001001-9001007, mirroring suricata-artex.rules 1:1 EXCEPT:
+#   * Suricata sid 9001008 (JA4 TLS fingerprint) has NO Snort equivalent - Snort cannot
+#     compute JA3/JA4. Keep the enrichment-prober TLS fingerprint on Suricata or Zeek
+#     (artex.zeek); on pfSense, pair these rules with that.
+# pfSense notes:
+#   * Enable the HTTP Inspect preprocessor. To catch the console cookie / UA on the ARTEX
+#     console port, add 8787 (and 8788) to the HTTP preprocessor "ports" for the interface.
+#   * To block instead of alert, run the interface in IPS/inline (Legacy or Inline) mode.
+# Test (on a box with Snort): snort -T -c /usr/local/etc/snort/snort.conf -R snort-artex.rules
+# =============================================================================
+
+# 9001001 - Reported ARTEX / fork User-Agent (operator-configurable; see detections/ARTEX-IOCs.md).
+alert tcp $EXTERNAL_NET any -> $HOME_NET $HTTP_PORTS (msg:"ARTEX-KIT Reported ARTEX or fork User-Agent"; flow:to_server,established; content:"User-Agent|3A|"; http_header; nocase; pcre:"/^User-Agent\x3a[^\r\n]*(?:artex|Norma\/0\.4|Rex_Enrich|infra-hunt|verify-911-probe|scopeweaver-selfupdate)/Hmi"; classtype:web-application-attack; sid:9001001; rev:2; metadata:service http;)
+
+# 9001002 - Unsigned JWT (alg:none) auth-bypass probe in a header.
+alert tcp $EXTERNAL_NET any -> $HOME_NET $HTTP_PORTS (msg:"ARTEX-KIT Unsigned JWT alg none auth bypass probe"; flow:to_server,established; content:"eyJhbGci"; http_header; pcre:"/eyJhbGciOiJub25l|eyJhbGciOiAibm9uZS|eyJhbGciOiJOT05F|eyJ0eXAiOiJKV1QiLCJhbGciOiJub25l/H"; classtype:web-application-attack; sid:9001002; rev:1; metadata:service http;)
+
+# 9001003 - OAuth redirect_uri probe to out-of-band / loopback / illegal targets.
+alert tcp $EXTERNAL_NET any -> $HOME_NET $HTTP_PORTS (msg:"ARTEX-KIT OAuth unregistered redirect_uri probe"; flow:to_server,established; content:"redirect_uri="; http_uri; nocase; pcre:"/redirect_uri=[^&]*(?:webhook\.site|oast\.(?:pro|live|site|online|fun|me)|interact\.sh|burpcollaborator|requestbin|pipedream\.net|ngrok|127\.0\.0\.1|localhost|illegal_redirect_uri)/Ui"; classtype:web-application-attack; sid:9001003; rev:1; metadata:service http;)
+
+# 9001004 - Internal host opening TCP to an external ARTEX console (8787) or capture proxy (8788).
+# FP note: 8787 is also RStudio Server's default - allow-list known RStudio hosts.
+alert tcp $HOME_NET any -> $EXTERNAL_NET [8787,8788] (msg:"ARTEX-KIT Outbound connection to default ARTEX console/proxy port"; flow:to_server; flags:S,12; detection_filter:track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001004; rev:1; metadata:policy security-ips;)
+
+# 9001005 - Server/DMZ segment fetching offensive tooling (ingress tool transfer, T1105).
+# FP note: dev workstations download these legitimately; scope $HOME_NET to server/DMZ VLANs.
+alert tcp $HOME_NET any -> $EXTERNAL_NET $HTTP_PORTS (msg:"ARTEX-KIT Server segment fetching offensive tooling"; flow:to_server,established; content:"GET"; http_method; pcre:"/(?:nuclei(?:-templates)?|httpx|ffuf|subfinder|katana|naabu|dnsx|masscan|sqlmap|bbot|projectdiscovery|interactsh|netexec|crackmapexec|impacket|bloodhound|responder|enum4linux)/Ui"; classtype:policy-violation; sid:9001005; rev:1; metadata:service http;)
+
+# 9001006 - ARTEX/fork console auth cookie artex_token on the wire (identifies a console/instance).
+# FP note: your own authorized ARTEX console will also match - allow-list it. Add the console port
+# to the HTTP preprocessor to inspect cookies there.
+alert tcp any any -> any $HTTP_PORTS (msg:"ARTEX-KIT ARTEX or fork console auth cookie artex_token"; flow:to_server,established; content:"artex_token"; http_cookie; nocase; detection_filter:track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001006; rev:1; metadata:service http;)
+
+# 9001007 - artex-ymh fork console cookie artex_gate on the wire.
+alert tcp any any -> any $HTTP_PORTS (msg:"ARTEX-KIT artex-ymh fork console cookie artex_gate"; flow:to_server,established; content:"artex_gate"; http_cookie; nocase; detection_filter:track by_src, count 1, seconds 300; classtype:policy-violation; sid:9001007; rev:1; metadata:service http;)

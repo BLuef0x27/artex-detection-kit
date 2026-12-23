@@ -268,6 +268,30 @@ jobs:
               -T -S "/w/$f" -c /etc/suricata/suricata.yaml -l /tmp
           done
 
+      - name: Snort rules structural lint
+        run: |
+          python3 - <<'PY'
+          import re, glob, sys
+          fail = False
+          for f in sorted(glob.glob("detections/waf-ids/snort-*.rules")):
+              for n, line in enumerate(open(f), 1):
+                  s = line.strip()
+                  if not s or s.startswith("#"):
+                      continue
+                  if s.count("(") != s.count(")"):
+                      fail = True; print(f"FAIL {f}:{n} unbalanced parens")
+                  if not re.match(r"^(alert|drop|reject|pass)\s+\w+", s):
+                      fail = True; print(f"FAIL {f}:{n} not a rule action")
+                  for need in ("msg:", "sid:", "classtype:"):
+                      if need not in s:
+                          fail = True; print(f"FAIL {f}:{n} missing {need}")
+              print(f"checked {f}")
+          sys.exit(1 if fail else 0)
+          PY
+
+      - name: Zeek script parses (zeek loads it; syntax errors fail)
+        run: docker run --rm -v "$PWD:/w:ro" zeek/zeek:latest zeek /w/detections/waf-ids/artex.zeek
+
       - name: ModSecurity rule load test (Apache mod_security2, apache2ctl -t)
         run: |
           set -euo pipefail
