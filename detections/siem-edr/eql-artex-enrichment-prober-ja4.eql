@@ -1,0 +1,9 @@
+// ARTEX enrichment-prober - the Go stdlib default TLS ClientHello its recon client sends,
+//   captured in-lab (JA4 t13i181000_85036bcba153_d41ae481755e; tail = cipher + extension/sig-alg
+//   hash). Survives User-Agent spoofing and the CloakBrowser fork, which only cloaks the browser.
+// Platform : Elastic Security (EQL). Data: network/TLS events mapped to ECS (tls.client.ja4).
+//            ATT&CK: T1595.  Network twin of Suricata sid 9001008.
+// Note     : the tail alone is the Go 1.26 crypto/tls default hello, so this is MEDIUM-confidence
+//            on its own - correlate with the no-Accept-header enrichment behavior and the
+//            UA/path-diversity rules. Source: ../ARTEX-IOCs.md.
+network where tls.client.ja4 != null and wildcard(tls.client.ja4, "*_85036bcba153_d41ae481755e")

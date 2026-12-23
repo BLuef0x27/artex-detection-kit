@@ -54,6 +54,9 @@ detections/
     sentinel-artex-llm-egress.kql        Defender XDR / Sentinel (DeviceNetworkEvents): LLM-API egress from server-role hosts
     splunk-artex-llm-egress.spl          Splunk, proxy/NGFW/Zeek: LLM-API egress from server-role hosts
     sigma-artex-behavioral.yml           Sigma collection: process_creation + webserver + tool-fetch
+    eql-artex-web-to-shell.eql           Elastic EQL: web runtime -> shell/recon (process)
+    eql-artex-web-to-tool-sequence.eql   Elastic EQL sequence: web->shell THEN recon tooling
+    eql-artex-enrichment-prober-ja4.eql  Elastic EQL: enrichment-prober JA4 (network twin of sid 9001008)
   waf-ids/
     suricata-artex.rules                 SIDs 9001001-9001006
     modsecurity-artex.conf               Rule IDs 990010-990012
@@ -71,7 +74,8 @@ dashboards/
   sentinel/artex-detection-workbook.json Sentinel workbook (import via Advanced editor)
   splunk/artex_detection_overview.xml    Splunk Simple XML dashboard
   splunk/props.conf                      artex:honeypot sourcetype
-.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, Suricata -T and ModSecurity load checks
+docs/CONVERTING.md                       Convert the Sigma rules to SPL/KQL/EQL/ES|QL with sigma-cli
+.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, EQL+Sigma-convert, Suricata -T and ModSecurity load checks
 ```
 
 ## Indicator provenance

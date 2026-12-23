@@ -1,0 +1,9 @@
+// ARTEX behavior - a web server / app runtime spawning a command shell or recon tool: the
+//   typical execution chain when an autonomous AI agent turns a web vulnerability into command
+//   execution.
+// Platform : Elastic Security (EQL). Data: process events (ECS process.*). ATT&CK: T1505.003, T1059.
+// Source   : mirrors the first rule of sigma-artex-behavioral.yml (convertible to EQL via
+//            `sigma convert -t eql -p sysmon`; see ../../docs/CONVERTING.md). This native form
+//            targets ECS field names directly so it drops into Elastic Security with no mapping.
+process where process.parent.name in ("w3wp.exe","httpd.exe","nginx.exe","node.exe","php-cgi.exe","java.exe","tomcat9.exe","tomcat10.exe") and
+  process.name in ("cmd.exe","powershell.exe","pwsh.exe","bash","sh","whoami.exe","net.exe","net1.exe","nltest.exe","nslookup.exe","certutil.exe","curl.exe","bitsadmin.exe")

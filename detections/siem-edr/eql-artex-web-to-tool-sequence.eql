@@ -1,0 +1,11 @@
+// ARTEX behavior (SEQUENCE) - a web server spawns a shell, THEN that host runs or fetches
+//   offensive recon tooling: the two-step post-exploitation an autonomous agent performs after
+//   gaining execution. This is a native EQL multi-event correlation - the thing Sigma cannot
+//   express (Sigma matches single events; sequences need EQL/ES|QL or a SIEM correlation rule).
+// Platform : Elastic Security (EQL). Data: process events (ECS process.*).
+//            ATT&CK: T1505.003, T1059, T1105, T1595.
+// Source   : ../ARTEX-IOCs.md + sigma-artex-behavioral.yml (the per-event halves). Pair with the
+//            WAF/IDS rules (suricata-artex.rules) and the honeypot for the inbound side.
+sequence by host.id with maxspan=5m
+  [process where process.parent.name in ("w3wp.exe","nginx.exe","node.exe","java.exe","php-cgi.exe","tomcat9.exe","tomcat10.exe") and process.name in ("cmd.exe","powershell.exe","pwsh.exe","bash","sh")]
+  [process where process.name in ("whoami.exe","net.exe","net1.exe","nltest.exe","nslookup.exe","curl.exe","wget","certutil.exe","bitsadmin.exe","nuclei","httpx","ffuf","netexec","impacket")]
