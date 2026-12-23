@@ -12,6 +12,7 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 | **Host / DFIR** | Source-verified indicators that an ARTEX console/instance is running: `artex_token` cookie, JWT subject, DB name, env vars, session and worker-chat markers, enrichment-prober fingerprint | `detections/ARTEX-IOCs.md` |
 | **Dashboards** | Sentinel workbook and Splunk dashboard for velocity detections, canary triggers, process-tree hits and honeypot activity | `dashboards/` |
 | **Deception** | AWS decoy credentials and secrets wired to an instant alert, "context bomb" lure files that agents harvest and act on, and a low-interaction web honeypot that serves those lures and logs every probe | `deception/canaries/`, `deception/honeypot/` |
+| **Hunting** | Offline hunter that applies the kit's indicators to telemetry you already have — honeypot events, web access logs, Suricata `eve.json` — and emits triaged JSONL findings with the same markers and the behavioral UA/path-diversity thresholds; the "point it at your logs" companion to the SIEM rules | `tools/artex_hunt.py` |
 
 > **Scope.** This is defensive content. Deploy it only on systems you own or are authorized to protect. ARTEX is a legitimate assessment tool; these rules also fire on *authorized* ARTEX runs, so allow-list your own assessment hosts.
 
@@ -63,11 +64,14 @@ deception/honeypot/
   honeypot.py                            Stdlib-only web decoy, JSONL event log, summarizer
   Dockerfile, docker-compose.yml         Hardened container (non-root, read-only, caps dropped)
   tests/                                 End-to-end tests for every route and tag
+tools/
+  artex_hunt.py                          Offline ARTEX threat hunter: honeypot/web/eve logs -> triaged JSONL findings
+  tests/                                 Unit + end-to-end tests
 dashboards/
   sentinel/artex-detection-workbook.json Sentinel workbook (import via Advanced editor)
   splunk/artex_detection_overview.xml    Splunk Simple XML dashboard
   splunk/props.conf                      artex:honeypot sourcetype
-.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, Suricata -T and ModSecurity load checks
+.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, Suricata -T and ModSecurity load checks
 ```
 
 ## Indicator provenance

@@ -166,6 +166,32 @@ jobs:
         working-directory: deception/honeypot
         run: docker compose logs
 
+  hunt:
+    name: Threat hunter tests and sample scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit and end-to-end tests
+        run: python -I -m unittest discover -s tools/tests -v
+
+      - name: Sample scan and summarize (web access log)
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            '10.0.0.5 - - [23/Dec/2026:10:00:00 +0000] "GET /oauth?redirect_uri=https://oast.live/x HTTP/1.1" 302 10 "-" "Norma/0.4"' \
+            '10.0.0.5 - - [23/Dec/2026:10:00:01 +0000] "GET /tools/impacket.tar HTTP/1.1" 200 10 "-" "Mozilla/5.0"' \
+            > /tmp/access.log
+          python3 -I tools/artex_hunt.py scan /tmp/access.log > /tmp/hits.jsonl
+          python3 -I tools/artex_hunt.py summarize /tmp/hits.jsonl | tee /tmp/summary.txt
+          grep -q artex_user_agent /tmp/summary.txt
+          grep -q offensive_tool_fetch /tmp/summary.txt
+          grep -q redirect_uri_probe /tmp/summary.txt
+
   terraform:
     name: Terraform fmt and validate
     runs-on: ubuntu-latest
