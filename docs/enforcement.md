@@ -124,6 +124,14 @@ rollback  : timed reversal playbook on every block
 audit     : append-only case record; submitter != approver on destructive actions
 ```
 
+The **act + rollback + audit** steps for a dynamic IP block are implemented, vendor-
+neutral, in [`../response/block_ip.py`](../response/block_ip.py): pfSense, Palo Alto
+PAN-OS, Cloudflare and AWS (WAF IPSet / Network ACL), with dry-run default, an
+allow-list, a TTL auto-expiry, idempotency, and an append-only audit log. It is the
+shared responder for all four kits; call it from your SOAR playbook after the
+correlation + tiering decision. Only a **reversible, TTL'd IP block** should be
+auto-fired — destructive actions stay human-approved (see the tiers below).
+
 ### 4.3 Per-bucket SOAR treatment
 
 | Bucket | SOAR role |

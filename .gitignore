@@ -39,3 +39,6 @@ __pycache__/
 # Honeypot runtime
 deception/honeypot/honeypot.env
 deception/honeypot/logs/
+
+# Responder runtime audit log (never commit real blocklist actions)
+response/blocklist-audit.jsonl

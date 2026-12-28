@@ -292,6 +292,33 @@ jobs:
       - name: Zeek script parses (zeek loads it; syntax errors fail)
         run: docker run --rm -v "$PWD:/w:ro" zeek/zeek:latest zeek /w/detections/waf-ids/artex.zeek
 
+  response:
+    name: IP-blocklist responder tests and guardrail smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests (plans, guardrails, audit, TTL expiry)
+        run: python -I -m unittest discover -s response/tests -v
+
+      - name: Dry-run and guardrail smoke (no --commit, so no API call)
+        run: |
+          set -euo pipefail
+          # dry-run succeeds and audits
+          python3 -I response/block_ip.py --provider cloudflare --ip 93.184.216.34 \
+            --reason "ci smoke" --source ci --cf-zone ZONE --audit /tmp/a.jsonl
+          # a private IP is refused (exit 2)
+          python3 -I response/block_ip.py --provider cloudflare --ip 10.0.0.1 \
+            --reason r --source ci --cf-zone ZONE --audit /tmp/a.jsonl && exit 1 || test $? -eq 2
+          # aws_sg is refused with guidance (exit 2)
+          python3 -I response/block_ip.py --provider aws_sg --ip 93.184.216.34 \
+            --reason r --source ci --audit /tmp/a.jsonl && exit 1 || test $? -eq 2
+          echo "responder guardrails OK"
+
       - name: ModSecurity rule load test (Apache mod_security2, apache2ctl -t)
         run: |
           set -euo pipefail

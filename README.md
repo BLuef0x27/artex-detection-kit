@@ -87,7 +87,10 @@ dashboards/
 docs/CONVERTING.md                       Convert the Sigma rules to SPL/KQL/EQL/ES|QL with sigma-cli
 docs/ufw-egress.md                       UFW egress-block (console ports) + log-feed to the SIEM
 docs/enforcement.md                      What is safe to block/drop vs detect-only, + the SOAR response playbook
-.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, EQL+Sigma-convert, Suricata -T, Snort lint, Zeek parse, ModSecurity load checks
+response/
+  block_ip.py                            Vendor-neutral IP-blocklist responder (pfSense/PAN-OS/Cloudflare/AWS WAF/NACL); dry-run default, allow-list, TTL, audit
+  tests/                                 Offline unit tests (plans, guardrails, audit, TTL expiry)
+.github/workflows/validate.yml           YAML, Sigma, JSONL, Terraform, dashboard, honeypot, hunter, EQL+Sigma-convert, Suricata -T, Snort lint, Zeek parse, ModSecurity load, responder checks
 ```
 
 ## Indicator provenance
