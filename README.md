@@ -19,21 +19,36 @@ Detection and deception content for catching **ARTEX**, a self-hosted autonomous
 
 ## Architecture
 
-```
-                 attacker-controlled ARTEX (console :8787, capture proxy :8788)
-                                     │
-          ┌──────────────────────────┼──────────────────────────────┐
-          ▼                          ▼                              ▼
-   ┌─────────────┐          ┌─────────────────┐            ┌──────────────────┐
-   │  WAF / IDS  │          │  App / host     │            │  Cloud (AWS)     │
-   │ Suricata    │  allowed │  EDR telemetry  │  harvested │  CloudTrail →    │
-   │ ModSecurity │ ───────► │  (Defender/     │ ─────────► │  CloudWatch Logs │
-   │ 9001001-006 │          │  Sysmon)        │   lures    │  metric filter   │
-   │ 990010-012  │          │  KQL / Sigma    │            │  → alarm → SNS   │
-   └─────────────┘          └─────────────────┘            └──────────────────┘
-     block/alert at           web→shell chains,             decoy IAM user,
-     the edge                 ARTEX markers                 decoy secret,
-                                                            Splunk velocity rule
+```mermaid
+flowchart TB
+    ATK["ARTEX (attacker)<br/>console :8787 · capture proxy :8788"]
+
+    subgraph SENSE[Sensors - defense in depth]
+        EDGE["Edge WAF / IDS / NSM<br/>Suricata · Snort · Zeek · ModSecurity<br/>sids 9001001-008 · 990010-012"]
+        HOST["Host / EDR<br/>Sysmon · Defender · KQL / Sigma / EQL<br/>w3wp to shell · LD_PRELOAD time-shim"]
+        CLOUD["Cloud<br/>CloudTrail / Entra<br/>spray · SPN sign-in · privrole grant"]
+        DECEP["Deception<br/>honeypot · AWS canaries · context-bomb lures"]
+    end
+
+    HUNT["Offline hunter<br/>tools/artex_hunt.py"]
+    SIEM["SIEM analytics<br/>Sentinel KQL · Splunk SPL · dashboards"]
+    SOAR["SOAR<br/>correlate 2+ signals · enrich · tier"]
+    ENF["Enforce<br/>WAF / FW / EDR block<br/>response/block_ip.py (pfSense·PAN-OS·Cloudflare·AWS)"]
+
+    ATK --> EDGE
+    ATK --> HOST
+    ATK --> CLOUD
+    ATK --> DECEP
+    EDGE --> SIEM
+    HOST --> SIEM
+    CLOUD --> SIEM
+    DECEP --> SIEM
+    EDGE -. logs .-> HUNT
+    DECEP -. logs .-> HUNT
+    HUNT --> SIEM
+    SIEM --> SOAR
+    EDGE -->|"Bucket A: inline drop"| ENF
+    SOAR -->|"reversible: auto · destructive: human approval"| ENF
 ```
 
 Each layer assumes the one before it may be bypassed. An agent that slips past the WAF still has to execute something (EDR). An agent that executes quietly still tends to grab credentials and docs it finds, and the deception layer turns those into alerts.
